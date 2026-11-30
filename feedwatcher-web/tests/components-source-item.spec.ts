@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import axios from "axios";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { reactive } from "vue";
 import SourceItem from "~~/components/SourceItem.vue";
 import { EventBus, EventTypes } from "~~/services/EventBus";
 
@@ -63,7 +64,9 @@ describe("SourceItem bookmark state", () => {
   });
 
   test("saving and unsaving updates the shared item state", async () => {
-    const item = newItem({ isSaved: false });
+    // @vue/test-utils 2.6 no longer makes plain props deeply reactive; the app
+    // passes store items, which are reactive objects mutated in place.
+    const item = reactive(newItem({ isSaved: false }));
     const wrapper = mount(SourceItem, { props: { item } });
 
     const saveButton = wrapper
