@@ -25,6 +25,10 @@ import { OTelRequestSpan } from "../OTelContext";
 import { UrlSafetyError } from "../utils-std-ts/UrlSafety";
 import { ItemReaderExtract } from "./ItemReader";
 
+// 1000 placeholders stays well below SQLite's bound-parameter limit; the web
+// mark-all-read flow batches its requests to stay within it.
+export const ITEMS_STATUS_MAX_IDS = 1000;
+
 export class ItemsRoutes {
   //
   public async getRoutes(fastify: FastifyInstance): Promise<void> {
@@ -377,6 +381,7 @@ export class ItemsRoutes {
         itemIds: {
           type: "array",
           minItems: 1,
+          maxItems: ITEMS_STATUS_MAX_IDS,
           items: { type: "string", minLength: 1 },
         },
       },

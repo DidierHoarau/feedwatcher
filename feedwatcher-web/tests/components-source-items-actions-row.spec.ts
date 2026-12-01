@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import axios from "axios";
 import { describe, expect, test, vi } from "vitest";
@@ -8,7 +8,18 @@ import { SourceItemsStore } from "~~/stores/SourceItemsStore";
 vi.mock("axios");
 
 const NuxtLinkStub = { template: "<a><slot /></a>", props: ["to"] };
-const ConfirmPopoverStub = { template: "<span></span>" };
+const ConfirmPopoverStub = {
+  template: "<span class='confirm-stub'></span>",
+  props: [
+    "modelValue",
+    "anchor",
+    "title",
+    "description",
+    "confirmLabel",
+    "cancelLabel",
+  ],
+  emits: ["confirm", "cancel", "update:modelValue"],
+};
 
 function mountRow(filterStatus = "unread", storeSetup = {}) {
   setActivePinia(createPinia());
@@ -189,5 +200,43 @@ describe("SourceItemsActionsRow advanced filters", () => {
     const plain = mountRow();
     expect(plain.find(".bi-funnel").classes()).not.toContain("filters-active");
     plain.unmount();
+  });
+});
+
+describe("SourceItemsActionsRow mark all read batching", () => {
+  test("splits more than 500 items into batched /items/status calls", async () => {
+    vi.useFakeTimers();
+    try {
+      const wrapper = mountRow();
+      const store = SourceItemsStore();
+      store.sourceItems = Array.from({ length: 1201 }, (_, index) => ({
+        id: `item-${index}`,
+        status: "unread",
+      })) as any;
+      vi.mocked(axios.put).mockResolvedValue({ data: {} } as any);
+
+      await wrapper.find(".bi-check2-square").trigger("click");
+      wrapper.findComponent(ConfirmPopoverStub).vm.$emit("confirm");
+      await flushPromises();
+      await vi.runAllTimersAsync();
+      await flushPromises();
+
+      const putCalls = vi.mocked(axios.put).mock.calls;
+      const statusCalls = putCalls.filter((call) =>
+        String(call[0]).endsWith("/items/status"),
+      );
+      expect(statusCalls).toHaveLength(3);
+      const batchSizes = statusCalls.map(
+        (call) => (call[1] as any).itemIds.length,
+      );
+      expect(batchSizes).toEqual([500, 500, 201]);
+      for (const call of statusCalls) {
+        expect((call[1] as any).status).toBe("read");
+        expect((call[1] as any).itemIds.length).toBeLessThanOrEqual(500);
+      }
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

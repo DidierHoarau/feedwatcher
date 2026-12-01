@@ -21,38 +21,7 @@ import {
   UsersDataUpdate,
   UsersDataUpdateSettings,
 } from "./UsersData";
-
-const LOGIN_MAX_FAILURES = 10;
-const LOGIN_WINDOW_MS = 60 * 1000;
-const loginFailures: any = {};
-
-// Brute-force protection per username: too many failures in the window
-// lock the account name for the rest of the window.
-function loginIsRateLimited(name: string): boolean {
-  const state = loginFailures[name];
-  if (!state) {
-    return false;
-  }
-  const now = Date.now();
-  state.failures = state.failures.filter(
-    (timestamp: number) => now - timestamp < LOGIN_WINDOW_MS,
-  );
-  if (state.failures.length === 0) {
-    delete loginFailures[name];
-    return false;
-  }
-  return state.failures.length >= LOGIN_MAX_FAILURES;
-}
-
-function loginRecordFailure(name: string): void {
-  const state = loginFailures[name] || { failures: [] };
-  state.failures.push(Date.now());
-  loginFailures[name] = state;
-}
-
-function loginClearFailures(name: string): void {
-  delete loginFailures[name];
-}
+import { loginRateLimiter } from "./LoginRateLimiter";
 
 export class UsersRoutes {
   //
@@ -103,12 +72,12 @@ export class UsersRoutes {
         if (!req.body.password) {
           return res.status(400).send({ error: "Missing: Password" });
         }
-        if (loginIsRateLimited(req.body.name)) {
+        if (loginRateLimiter.isRateLimited(req.body.name)) {
           return res.status(429).send({ error: "Too Many Requests" });
         }
         user = await UsersDataGetByName(OTelRequestSpan(req), req.body.name);
         if (!user) {
-          loginRecordFailure(req.body.name);
+          loginRateLimiter.recordFailure(req.body.name);
           return res.status(403).send({ error: "Authentication Failed" });
         } else if (
           await UserPasswordCheckPassword(
@@ -117,12 +86,12 @@ export class UsersRoutes {
             req.body.password
           )
         ) {
-          loginClearFailures(req.body.name);
+          loginRateLimiter.clear(req.body.name);
           return res
             .status(201)
             .send({ success: true, token: await AuthGenerateJWT(user) });
         } else {
-          loginRecordFailure(req.body.name);
+          loginRateLimiter.recordFailure(req.body.name);
           return res.status(403).send({ error: "Authentication Failed" });
         }
       }

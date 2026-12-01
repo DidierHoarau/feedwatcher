@@ -182,6 +182,38 @@ describe("SourcesRoutes", () => {
     expect(response.statusCode).toBe(201);
   });
 
+  test("concurrent identical POSTs create exactly one source (dedupe lock)", async () => {
+    const sources: any[] = [];
+    jest
+      .mocked(SourcesDataListForUser)
+      .mockImplementation(async () => sources);
+    jest
+      .mocked(SourcesDataAdd)
+      .mockImplementation(async (_span, source: any) => {
+        // Widen the race window: without the lock both requests would insert.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        sources.push(source);
+      });
+
+    const [first, second] = await Promise.all([
+      fastify.inject({
+        method: "POST",
+        url: "/",
+        payload: { url: "https://example.com/dup.xml" },
+      }),
+      fastify.inject({
+        method: "POST",
+        url: "/",
+        payload: { url: "https://example.com/dup.xml" },
+      }),
+    ]);
+
+    expect([first.statusCode, second.statusCode].sort()).toEqual([201, 409]);
+    expect(SourcesDataAdd).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(ProcessorsFetchSourceItems).toHaveBeenCalledTimes(1);
+  });
+
   test("tags a newsletter source with provider metadata on add", async () => {
     jest.mocked(NewsletterResolveProviderForUrl).mockResolvedValue({
       provider: "feedwatcher-newsletter",
