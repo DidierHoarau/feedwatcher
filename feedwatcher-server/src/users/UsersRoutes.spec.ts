@@ -1,6 +1,8 @@
-import Fastify, { FastifyInstance } from "fastify";
+import Fastify, { FastifyInstance, FastifyServerOptions } from "fastify";
 import { UsersRoutes } from "./UsersRoutes";
 import { AuthGetUserSession } from "./Auth";
+import { loginRateLimiter } from "./LoginRateLimiter";
+import { ProxyTrustParse } from "../ProxyTrust";
 import {
   UserPasswordCheckPassword,
   UserPasswordSetPassword,
@@ -42,6 +44,15 @@ jest.mock("@devopsplaybook.io/common-utils", () => ({
   DbUtilsWithLock: jest.fn((_lock: string, callback: () => any) => callback()),
 }));
 
+async function startApp(
+  options: FastifyServerOptions = {},
+): Promise<FastifyInstance> {
+  const app = Fastify(options);
+  await new UsersRoutes().getRoutes(app);
+  await app.ready();
+  return app;
+}
+
 describe("UsersRoutes", () => {
   let fastify: FastifyInstance;
 
@@ -54,9 +65,7 @@ describe("UsersRoutes", () => {
     jest.mocked(UsersDataGetByName).mockResolvedValue(null);
     jest.mocked(UsersDataGet).mockResolvedValue(null);
     jest.mocked(UserPasswordCheckPassword).mockResolvedValue(false);
-    fastify = Fastify();
-    await new UsersRoutes().getRoutes(fastify);
-    await fastify.ready();
+    fastify = await startApp();
   });
 
   afterEach(async () => {
@@ -134,6 +143,108 @@ describe("UsersRoutes", () => {
       lastStatus = response.statusCode;
     }
     expect(lastStatus).toBe(429);
+  });
+
+  test("trusted proxy: distinct clients behind the proxy get independent buckets", async () => {
+    jest.mocked(UsersDataGetByName).mockResolvedValue({
+      id: "user-1",
+      name: "alice",
+      passwordEncrypted: "hash",
+    } as any);
+
+    const app = await startApp({
+      trustProxy: ProxyTrustParse("true").trustProxy,
+    });
+    try {
+      let lastStatus = 0;
+      for (let i = 0; i < 11; i++) {
+        const name = `trusted-client-a-${i}`;
+        loginRateLimiter.clear(name);
+        const response = await app.inject({
+          method: "POST",
+          url: "/session",
+          payload: { name, password: "wrong" },
+          remoteAddress: "127.0.0.1",
+          headers: { "x-forwarded-for": "203.0.113.10" },
+        });
+        lastStatus = response.statusCode;
+      }
+      // The 11th attempt from client A exhausts its own 10/min bucket.
+      expect(lastStatus).toBe(429);
+
+      // Client B shares the socket with A but has a different forwarded
+      // address, so it keeps its own untouched bucket.
+      const other = await app.inject({
+        method: "POST",
+        url: "/session",
+        payload: { name: "trusted-client-b", password: "wrong" },
+        remoteAddress: "127.0.0.1",
+        headers: { "x-forwarded-for": "203.0.113.20" },
+      });
+      expect(other.statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test("trust off: a spoofed X-Forwarded-For is ignored and shares one bucket", async () => {
+    jest.mocked(UsersDataGetByName).mockResolvedValue({
+      id: "user-1",
+      name: "alice",
+      passwordEncrypted: "hash",
+    } as any);
+
+    // Shared app created without trustProxy: forwarding headers are ignored.
+    let lastStatus = 0;
+    for (let i = 0; i < 11; i++) {
+      const name = `spoofed-client-${i}`;
+      loginRateLimiter.clear(name);
+      const response = await fastify.inject({
+        method: "POST",
+        url: "/session",
+        payload: { name, password: "wrong" },
+        remoteAddress: "127.0.0.1",
+        headers: { "x-forwarded-for": `198.51.100.${i + 1}` },
+      });
+      lastStatus = response.statusCode;
+    }
+    // All requests share the socket address, so the rotated header changes
+    // nothing and the 11th attempt hits the single bucket.
+    expect(lastStatus).toBe(429);
+  });
+
+  test("per-username lockout still triggers after 10 failures", async () => {
+    jest.mocked(UsersDataGetByName).mockResolvedValue({
+      id: "user-1",
+      name: "alice",
+      passwordEncrypted: "hash",
+    } as any);
+
+    const username = "lockout-target";
+    loginRateLimiter.clear(username);
+    const app = await startApp({
+      trustProxy: ProxyTrustParse("true").trustProxy,
+    });
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 11; i++) {
+        const response = await app.inject({
+          method: "POST",
+          url: "/session",
+          payload: { name: username, password: "wrong" },
+          remoteAddress: "127.0.0.1",
+          // A distinct forwarded address per attempt keeps every request
+          // under its own IP budget, so the lock must come from the username.
+          headers: { "x-forwarded-for": `198.51.100.${i + 1}` },
+        });
+        statuses.push(response.statusCode);
+      }
+      expect(statuses.slice(0, 10)).toEqual(Array(10).fill(403));
+      expect(statuses[10]).toBe(429);
+    } finally {
+      loginRateLimiter.clear(username);
+      await app.close();
+    }
   });
 
   test("refuses account creation once users exist with 403 (M14)", async () => {
