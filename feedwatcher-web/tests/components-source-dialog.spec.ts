@@ -226,3 +226,70 @@ describe("SourceDialog reader view", () => {
     ]);
   });
 });
+
+describe("SourceDialog unsafe URL handling", () => {
+  beforeEach(() => {
+    vi.mocked(axios.post).mockReset();
+    vi.mocked(axios.put).mockReset();
+    vi.mocked(axios.put).mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    while (mountedWrappers.length) {
+      mountedWrappers.pop().unmount();
+    }
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+  });
+
+  test("never loads an unsafe url in the full-source iframe or offers Open", async () => {
+    const wrapper = await mountDialog({
+      item: newItem({ url: "javascript:alert(1)" }),
+      initialFull: true,
+    });
+
+    expect(wrapper.find("iframe[src]").exists()).toBe(false);
+    const openButton = wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("Open"));
+    expect(openButton).toBeUndefined();
+  });
+
+  test("opens a safe http(s) item without opener access", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const wrapper = await mountDialog({ item: newItem() });
+
+    const footerOpen = wrapper
+      .findAll("footer.source-dialog-footer button")
+      .find((b) => b.text().includes("Open"));
+    await footerOpen.trigger("click");
+
+    expect(openSpy).toHaveBeenCalledWith(
+      "https://example.com/article",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  test("resets reader content when the item changes while open", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { title: "T", content: READER_HTML },
+    });
+    const wrapper = await mountDialog({ item: newItem() });
+
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("Reader view"))
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.html()).toContain("Reader paragraph");
+
+    await wrapper.setProps({
+      item: newItem({ id: "item-2", content: "<p>second summary</p>" }),
+    });
+    await flushPromises();
+
+    expect(wrapper.html()).not.toContain("Reader paragraph");
+    expect(wrapper.html()).toContain("second summary");
+  });
+});

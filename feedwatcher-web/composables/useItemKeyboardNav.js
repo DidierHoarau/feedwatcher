@@ -2,6 +2,7 @@ import axios from "axios";
 import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
+import { isSafeHttpUrl } from "~~/services/SafeUrl";
 
 const EDITABLE_TAGS = ["INPUT", "TEXTAREA", "SELECT"];
 
@@ -117,10 +118,10 @@ export function useItemKeyboardNav({ getItems }) {
 
   function openExternal() {
     const item = currentItem();
-    if (!item?.url?.startsWith("http")) {
+    if (!isSafeHttpUrl(item?.url)) {
       return;
     }
-    window.open(item.url, "_blank");
+    window.open(item.url, "_blank", "noopener,noreferrer");
   }
 
   function focusFilter() {

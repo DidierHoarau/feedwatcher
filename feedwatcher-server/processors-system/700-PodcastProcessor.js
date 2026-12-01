@@ -1,6 +1,7 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { parseFeed } = require("@rowanmanning/feed-parser");
 const { fetchText } = require("./lib/ssrf-http");
+const { sanitizeFeedItemUrl } = require("./lib/feed-item-url");
 
 const FETCH_TIMEOUT_MS = 10000;
 const MAX_FEED_BYTES = 5 * 1024 * 1024;
@@ -134,12 +135,10 @@ module.exports = {
 
       const sourceItem = {};
       // Use the episode webpage URL only; never fall back to audio URL here
-      // (audio URL is stored separately in info.audioUrl)
-      if (item.url) {
-        sourceItem.url = item.url;
-      } else {
-        sourceItem.url = "";
-      }
+      // (audio URL is stored separately in info.audioUrl). Only absolute
+      // http(s) URLs are kept; a hostile feed value becomes "" so the item
+      // opens through the player instead of an unsafe link.
+      sourceItem.url = sanitizeFeedItemUrl(item.url);
       sourceItem.title = item.title || "Untitled Episode";
       sourceItem.content = item.content || item.description || "";
       // A missing pubDate parses to null: fall back to the fetch time instead

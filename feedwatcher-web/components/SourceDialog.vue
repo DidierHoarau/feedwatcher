@@ -15,9 +15,9 @@
       </header>
       <div class="source-dialog-body">
         <iframe
-          v-if="showFullSource"
+          v-if="showFullSource && safeItemUrl"
           class="source-dialog-frame"
-          :src="item.url"
+          :src="safeItemUrl"
           sandbox="allow-popups allow-scripts"
           ref="contentFrame"
         ></iframe>
@@ -32,7 +32,7 @@
         <div v-else-if="readerState === 'error'" class="reader-state">
           <p>Reader view unavailable for this article</p>
           <button
-            v-if="item.url"
+            v-if="safeItemUrl"
             class="secondary"
             v-on:click="openExternal()"
           >
@@ -54,7 +54,7 @@
         <button v-if="isPodcastItem" class="primary" v-on:click="playPodcast()">
           <i class="bi bi-play-circle-fill"></i> Play Episode
         </button>
-        <button v-if="item.url" class="secondary" v-on:click="openExternal()">
+        <button v-if="safeItemUrl" class="secondary" v-on:click="openExternal()">
           <i class="bi bi-box-arrow-up-right"></i> Open
         </button>
         <button
@@ -89,6 +89,7 @@ import DOMPurify from "dompurify";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
 import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
+import { isSafeHttpUrl } from "~~/services/SafeUrl";
 
 export default {
   props: {
@@ -106,11 +107,15 @@ export default {
       readerContent: "",
       readerTitle: "",
       readerRequestId: 0,
+      openingFromClosed: false,
     };
   },
   computed: {
+    safeItemUrl() {
+      return isSafeHttpUrl(this.item?.url) ? this.item.url : "";
+    },
     supportsReader() {
-      return !!this.item?.url?.startsWith("http");
+      return isSafeHttpUrl(this.item?.url);
     },
     readerActive() {
       return this.readerState === "loading" || this.readerState === "ready";
@@ -140,14 +145,19 @@ export default {
   watch: {
     modelValue(val) {
       if (val) {
-        this.showFullSource = this.initialFull;
-        this.supportsFullSource = this.item?.url?.startsWith("http");
+        // The item prop usually changes in the same update as modelValue when
+        // the dialog opens: mark it so the item watcher does not reset the
+        // state this opening just set up (initialFull / initialReader).
+        this.openingFromClosed = true;
+        this.showFullSource = this.initialFull && isSafeHttpUrl(this.item?.url);
+        this.supportsFullSource = isSafeHttpUrl(this.item?.url);
         this.resetReader();
         this.markItemAsRead();
         if (this.initialReader && this.supportsReader) {
           this.loadReader();
         }
         this.$nextTick(() => {
+          this.openingFromClosed = false;
           if (this.$refs.dialogRef) {
             this.$refs.dialogRef.showModal();
           }
@@ -155,7 +165,14 @@ export default {
       }
     },
     item() {
-      this.supportsFullSource = this.item?.url?.startsWith("http");
+      this.supportsFullSource = isSafeHttpUrl(this.item?.url);
+      if (this.openingFromClosed) {
+        return;
+      }
+      // The open item changed while the dialog stays open: never keep the
+      // previous item's reader content or full-source frame on screen.
+      this.showFullSource = false;
+      this.resetReader();
     },
   },
   mounted() {
@@ -196,7 +213,7 @@ export default {
       this.readerTitle = "";
     },
     async loadReader() {
-      if (!this.item?.url) return;
+      if (!isSafeHttpUrl(this.item?.url)) return;
       this.showFullSource = false;
       this.readerState = "loading";
       const requestId = ++this.readerRequestId;
@@ -246,9 +263,9 @@ export default {
         .catch(handleError);
     },
     openExternal() {
-      if (this.item?.url) {
+      if (isSafeHttpUrl(this.item?.url)) {
         this.markItemAsRead();
-        window.open(this.item.url, "_blank");
+        window.open(this.item.url, "_blank", "noopener,noreferrer");
       }
     },
     playPodcast() {
@@ -259,7 +276,7 @@ export default {
       useRouter().push({ path: "/podcast", query: { itemId: this.item.id } });
     },
     loadFull() {
-      if (!this.item?.url) return;
+      if (!isSafeHttpUrl(this.item?.url)) return;
       this.showFullSource = true;
     },
     showSummary() {
