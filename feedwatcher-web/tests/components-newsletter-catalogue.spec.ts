@@ -332,6 +332,63 @@ describe("NewsletterCatalogue", () => {
     expect(payload.includeIgnored).toBe(true);
   });
 
+  test("rejects a selection above the bulk cap before sending", async () => {
+    const feeds = Array.from({ length: 26 }, (_v, i) =>
+      availableFeed(`feed-${i}`),
+    );
+    mockApi({ feeds });
+    const wrapper = mountCatalogue();
+    await flushPromises();
+
+    const checkboxes = wrapper.findAll('input[type="checkbox"]');
+    expect(checkboxes).toHaveLength(26);
+    for (const checkbox of checkboxes) {
+      await checkbox.setValue(true);
+    }
+    const addSelected = wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Add selected"));
+    expect(addSelected.text()).toContain("(26)");
+    await addSelected.trigger("click");
+    await flushPromises();
+
+    expect(vi.mocked(axios.post)).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("at most 25");
+  });
+
+  test("shows the server cap error inline", async () => {
+    mockApi();
+    vi.mocked(axios.post).mockRejectedValue({
+      response: {
+        status: 400,
+        data: {
+          error:
+            "Too many feeds: at most 25 newsletters can be subscribed at once.",
+          code: "newsletter_too_many_feeds",
+        },
+      },
+    });
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    const wrapper = mountCatalogue();
+    await flushPromises();
+
+    const row = wrapper
+      .findAll(".catalogue-row")
+      .find((candidate) => candidate.text().includes("Alpha News"));
+    const addButton = row
+      .findAll("button")
+      .find((button) => button.text() === "Add");
+    await addButton.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Too many feeds");
+    expect(wrapper.find(".catalogue-notice-error").exists()).toBe(true);
+    expect(consoleError).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   test("shows an empty state when the catalogue has no feeds", async () => {
     mockApi({ feeds: [] });
     const wrapper = mountCatalogue();
