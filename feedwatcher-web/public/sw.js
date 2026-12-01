@@ -75,6 +75,14 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Page navigations are network-first with offline fallback. Classified before
+  // any API/cache matching: SPA routes like /sources/<id> share path segments
+  // with API route names and must never be served stale from the dynamic cache.
+  if (request.mode === "navigate") {
+    event.respondWith(networkFirst(request, STATIC_CACHE));
+    return;
+  }
+
   // Static assets (JS, CSS, fonts, images): Cache-first
   if (isStaticAsset(url)) {
     event.respondWith(cacheFirst(request, STATIC_CACHE));
@@ -91,12 +99,6 @@ self.addEventListener("fetch", (event) => {
   // API GET requests: Stale-while-revalidate
   if (isApiRequest(url)) {
     event.respondWith(staleWhileRevalidate(request, DYNAMIC_CACHE));
-    return;
-  }
-
-  // Navigation / other: Network-first with offline fallback
-  if (request.mode === "navigate") {
-    event.respondWith(networkFirst(request, STATIC_CACHE));
     return;
   }
 });
@@ -120,15 +122,7 @@ function isLiveApiRequest(url) {
 }
 
 function isApiRequest(url) {
-  return (
-    url.pathname.startsWith("/api/") ||
-    url.pathname.includes("/sources") ||
-    url.pathname.includes("/items") ||
-    url.pathname.includes("/summary") ||
-    url.pathname.includes("/processors") ||
-    url.pathname.includes("/rules") ||
-    url.pathname.includes("/lists")
-  );
+  return url.pathname.startsWith("/api/");
 }
 
 // Cache-first: try cache, fall back to network (and cache response)
@@ -195,14 +189,19 @@ self.addEventListener("push", (event) => {
   );
 });
 
-// Focus an existing window when possible, otherwise open the payload URL.
+// Focus an existing window (navigating it to the payload URL), otherwise open it.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = (event.notification.data && event.notification.data.url) || "/";
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientList) => {
       for (const client of clientList) {
-        if ("focus" in client) return client.focus();
+        if ("focus" in client) {
+          if ("navigate" in client) {
+            await client.navigate(url);
+          }
+          return client.focus();
+        }
       }
       return self.clients.openWindow(url);
     })

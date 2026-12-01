@@ -85,4 +85,16 @@ describe("Settings Import / Export page", () => {
     expect(clickedDownloads[0]).toMatch(/\.opml$/);
     wrapper.unmount();
   });
+
+  test("revokes the object URL and removes the temporary anchor", async () => {
+    const revokeSpy = vi
+      .spyOn(window.URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    const wrapper = mount(ImportExportPage);
+    await clickButton(wrapper, "Export OPML");
+
+    expect(revokeSpy).toHaveBeenCalledWith("blob:mock");
+    expect(document.querySelector('a[download]')).toBeNull();
+    wrapper.unmount();
+  });
 });

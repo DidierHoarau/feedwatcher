@@ -151,4 +151,23 @@ describe("Sources import page", () => {
     expect(wrapper.find(".bi-check-circle").exists()).toBe(true);
     wrapper.unmount();
   });
+
+  test("unregisters its ITEMS_UPDATED listener on unmount", async () => {
+    mockApi();
+    const onSpy = vi.spyOn(EventBus, "on");
+    const offSpy = vi.spyOn(EventBus, "off");
+
+    const wrapper = await mountPage();
+    const onCall = onSpy.mock.calls.find(
+      ([type]) => type === EventTypes.ITEMS_UPDATED,
+    );
+    expect(onCall).toBeTruthy();
+    const handler = onCall![1];
+
+    wrapper.unmount();
+
+    expect(offSpy).toHaveBeenCalledWith(EventTypes.ITEMS_UPDATED, handler);
+    onSpy.mockRestore();
+    offSpy.mockRestore();
+  });
 });

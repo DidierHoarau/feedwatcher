@@ -17,38 +17,39 @@ export function useSourceItemsPage({
       syncSourcesStore,
       syncRoute,
     });
-  (async () => {
-    EventBus.on(EventTypes.ITEMS_UPDATED, () => {
-      if (
-        SourceItemsStore().sourceItems.length === 0 &&
-        UserProcessorInfoStore().status === "idle"
-      ) {
-        SourceItemsStore().fetch();
-      }
-    });
-    if (routeQueryInit) {
-      if (useRoute().query.filterStatus) {
-        filterStatus.value = useRoute().query.filterStatus;
-      }
-      if (useRoute().query.pattern) {
-        const sourceItemsStore = SourceItemsStore();
-        sourceItemsStore.searchPattern = String(useRoute().query.pattern);
-        sourceItemsStore.sort = "relevance";
-      }
-      if (useRoute().query.tagName) {
-        SourceItemsStore().searchTagName = String(useRoute().query.tagName);
-      }
-      if (useRoute().query.sourceId) {
-        onSourceSelected({ sourceId: useRoute().query.sourceId });
-      } else if (useRoute().query.labelName) {
-        onLabelSelected({ labelName: useRoute().query.labelName });
-      } else {
-        onRootSelected();
-      }
+  function onItemsUpdated() {
+    if (
+      SourceItemsStore().sourceItems.length === 0 &&
+      UserProcessorInfoStore().status === "idle"
+    ) {
+      SourceItemsStore().fetch();
+    }
+  }
+  onMounted(() => EventBus.on(EventTypes.ITEMS_UPDATED, onItemsUpdated));
+  onBeforeUnmount(() => EventBus.off(EventTypes.ITEMS_UPDATED, onItemsUpdated));
+
+  if (routeQueryInit) {
+    if (useRoute().query.filterStatus) {
+      filterStatus.value = useRoute().query.filterStatus;
+    }
+    if (useRoute().query.pattern) {
+      const sourceItemsStore = SourceItemsStore();
+      sourceItemsStore.searchPattern = String(useRoute().query.pattern);
+      sourceItemsStore.sort = "relevance";
+    }
+    if (useRoute().query.tagName) {
+      SourceItemsStore().searchTagName = String(useRoute().query.tagName);
+    }
+    if (useRoute().query.sourceId) {
+      onSourceSelected({ sourceId: useRoute().query.sourceId });
+    } else if (useRoute().query.labelName) {
+      onLabelSelected({ labelName: useRoute().query.labelName });
     } else {
       onRootSelected();
     }
-  })();
+  } else {
+    onRootSelected();
+  }
   return { onSourceSelected, onLabelSelected, onRootSelected };
 }
 

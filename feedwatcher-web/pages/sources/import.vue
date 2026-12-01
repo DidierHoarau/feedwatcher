@@ -73,16 +73,20 @@ export default {
     };
   },
   async created() {
-    EventBus.on(EventTypes.ITEMS_UPDATED, (message) => {
+    EventBus.on(EventTypes.ITEMS_UPDATED, this.onItemsUpdated);
+  },
+  beforeUnmount() {
+    EventBus.off(EventTypes.ITEMS_UPDATED, this.onItemsUpdated);
+  },
+  methods: {
+    onItemsUpdated() {
       if (
         SourceItemsStore().sourceItems.length === 0 &&
         UserProcessorInfoStore().status === "idle"
       ) {
         SourceItemsStore().fetch();
       }
-    });
-  },
-  methods: {
+    },
     async uploadOpml(event) {
       const formData = new FormData();
       const opmlFile = document.querySelector("#file");

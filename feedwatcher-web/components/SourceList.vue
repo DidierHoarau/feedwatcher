@@ -54,9 +54,7 @@ export default {
       SourcesStore().selectedIndex = 0;
     }
     SourcesStore().fetch();
-    EventBus.on(EventTypes.SOURCES_UPDATED, (message) => {
-      SourcesStore().fetch();
-    });
+    EventBus.on(EventTypes.SOURCES_UPDATED, this.onSourcesUpdated);
     watch(
       () => SourcesStore().selectedIndex,
       () => {
@@ -65,7 +63,13 @@ export default {
     );
     this.scrollToSelectedIndex();
   },
+  beforeUnmount() {
+    EventBus.off(EventTypes.SOURCES_UPDATED, this.onSourcesUpdated);
+  },
   methods: {
+    onSourcesUpdated() {
+      SourcesStore().fetch();
+    },
     onSourceSelected(source, index) {
       this.knownSelectedIndex = index;
       SourcesStore().selectedIndex = index;
