@@ -4,9 +4,12 @@ import { v4 as uuidv4 } from "uuid";
 import { SourcesDataGet, SourcesDataInvalidateUserCache } from "./SourcesData";
 import {
   DbUtilsExecSQL,
+  DbUtilsGetDatabase,
+  DbUtilsGetType,
   DbUtilsQuerySQL,
 } from "@devopsplaybook.io/common-utils";
 import { OTelTracer } from "../OTelContext";
+import { LABEL_MAX_CHARS, LABELS_MAX_COUNT } from "../users/UserSettings";
 
 export async function SourceLabelsDataListForUser(
   context: Span,
@@ -33,6 +36,34 @@ export async function SourceLabelsDataListForUser(
   return sourcesLabels;
 }
 
+// Trims, drops empty/whitespace-only and oversized labels, de-duplicates and
+// caps the count, mirroring the UserNotificationSettings label rules so source
+// labels and user-settings labels cannot drift.
+export function normalizeSourceLabels(labels: string[]): string[] {
+  const normalized: string[] = [];
+  if (!Array.isArray(labels)) {
+    return normalized;
+  }
+  for (const label of labels) {
+    if (typeof label !== "string") {
+      continue;
+    }
+    const trimmed = label.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.length > LABEL_MAX_CHARS ||
+      normalized.includes(trimmed)
+    ) {
+      continue;
+    }
+    normalized.push(trimmed);
+    if (normalized.length >= LABELS_MAX_COUNT) {
+      break;
+    }
+  }
+  return normalized;
+}
+
 export async function SourceLabelsDataSetSourceLabels(
   context: Span,
   sourceId: string,
@@ -42,17 +73,40 @@ export async function SourceLabelsDataSetSourceLabels(
     "SourceLabelsDataSetSourceLabels",
     context,
   );
-  await DbUtilsExecSQL(
-    span,
-    "DELETE FROM sources_labels WHERE sourceId = ?",
-    [sourceId],
-  );
-  for (const label of labels) {
+  const normalized = normalizeSourceLabels(labels);
+  if (DbUtilsGetType() === "postgres") {
+    // Unsupported backend (README: SQLite-only): best-effort sequential writes.
     await DbUtilsExecSQL(
       span,
-      "INSERT INTO sources_labels (id,sourceId,name,info) VALUES (?,?,?,?)",
-      [uuidv4(), sourceId, label.trim(), JSON.stringify({})],
+      "DELETE FROM sources_labels WHERE sourceId = ?",
+      [sourceId],
     );
+    for (const label of normalized) {
+      // eslint-disable-next-line no-await-in-loop
+      await DbUtilsExecSQL(
+        span,
+        "INSERT INTO sources_labels (id,sourceId,name,info) VALUES (?,?,?,?)",
+        [uuidv4(), sourceId, label, JSON.stringify({})],
+      );
+    }
+  } else {
+    // Replace all labels in one synchronous better-sqlite3 transaction so a
+    // failure rolls the delete back (all-or-nothing) and concurrent updates
+    // cannot interleave a mixed label set.
+    const db = DbUtilsGetDatabase();
+    const deleteStmt = db.prepare(
+      "DELETE FROM sources_labels WHERE sourceId = ?",
+    );
+    const insertStmt = db.prepare(
+      "INSERT INTO sources_labels (id,sourceId,name,info) VALUES (?,?,?,?)",
+    );
+    const replaceLabels = db.transaction((sourceLabels: string[]) => {
+      deleteStmt.run(sourceId);
+      for (const label of sourceLabels) {
+        insertStmt.run(uuidv4(), sourceId, label, JSON.stringify({}));
+      }
+    });
+    replaceLabels(normalized);
   }
   const source = await SourcesDataGet(span, sourceId);
   SourcesDataInvalidateUserCache(span, source.userId);

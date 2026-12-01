@@ -1,5 +1,4 @@
 import { FastifyInstance, RequestGenericInterface } from "fastify";
-import { DbUtilsWithLock } from "@devopsplaybook.io/common-utils";
 import { ConfigGet } from "../Config";
 import { Source } from "../model/Source";
 import { OTelLogger, OTelRequestSpan } from "../OTelContext";
@@ -26,6 +25,7 @@ import {
 } from "./NewsletterProvider";
 import { SourceLabelsDataSetSourceLabels } from "./SourceLabelsData";
 import { SourcesDataAdd, SourcesDataListForUser } from "./SourcesData";
+import { SourcesWithUserLock } from "./SourcesUserLock";
 
 const logger = OTelLogger().createModuleLogger("NewsletterRoutes");
 
@@ -313,38 +313,34 @@ export class NewsletterRoutes {
         insertable.push(candidate.source);
       }
 
-      // Serialize by user so concurrent retries cannot create duplicates.
-      // The lock name is per-user; DbUtilsWithLock's published type only lists
-      // the built-in lock names, while any name is a valid advisory lock.
-      await DbUtilsWithLock(
-        `newsletter-subscribe-${userSession.userId}` as any,
-        async () => {
-          const freshSources = await SourcesDataListForUser(
-            OTelRequestSpan(req),
-            userSession.userId,
-          );
-          const freshMatches = newsletterFindSourceIds(
-            freshSources,
-            requestedFeedIds,
-          );
-          for (const source of insertable) {
-            const feedId = source.info.providerFeedId;
-            const matchedSourceId = freshMatches.get(feedId);
-            if (matchedSourceId) {
-              existing.push({ feedId, sourceId: matchedSourceId });
-              continue;
-            }
-            await SourcesDataAdd(OTelRequestSpan(req), source);
-            await SourceLabelsDataSetSourceLabels(
-              OTelRequestSpan(req),
-              source.id,
-              [label],
-            );
-            freshMatches.set(feedId, source.id);
-            added.push({ feedId, sourceId: source.id });
+      // Serialize by user so concurrent retries cannot create duplicates; the
+      // same per-user lock also guards POST/PUT /api/sources.
+      await SourcesWithUserLock(userSession.userId, async () => {
+        const freshSources = await SourcesDataListForUser(
+          OTelRequestSpan(req),
+          userSession.userId,
+        );
+        const freshMatches = newsletterFindSourceIds(
+          freshSources,
+          requestedFeedIds,
+        );
+        for (const source of insertable) {
+          const feedId = source.info.providerFeedId;
+          const matchedSourceId = freshMatches.get(feedId);
+          if (matchedSourceId) {
+            existing.push({ feedId, sourceId: matchedSourceId });
+            continue;
           }
-        },
-      );
+          await SourcesDataAdd(OTelRequestSpan(req), source);
+          await SourceLabelsDataSetSourceLabels(
+            OTelRequestSpan(req),
+            source.id,
+            [label],
+          );
+          freshMatches.set(feedId, source.id);
+          added.push({ feedId, sourceId: source.id });
+        }
+      });
 
       const fetchPool = getFirstFetchPool(processorConcurrency());
       for (const sourceId of added.map((entry) => entry.sourceId)) {

@@ -1,7 +1,7 @@
 import Fastify, { FastifyInstance } from "fastify";
 import axios from "axios";
 import * as dns from "dns";
-import { ItemsRoutes } from "./ItemsRoutes";
+import { ItemsRoutes, ITEMS_STATUS_MAX_IDS } from "./ItemsRoutes";
 import { AuthGetUserSession } from "../users/Auth";
 import { SearchItemsDataListForUser } from "./SearchItemsData";
 import { SourceItemsDataGetForUser, SourceItemsDataUpdateMultipleStatusForUser } from "./SourceItemsData";
@@ -266,6 +266,34 @@ describe("ItemsRoutes request validation (M1)", () => {
       "read",
       "user-1"
     );
+  });
+
+  test("rejects more itemIds than the cap with 400", async () => {
+    const itemIds = Array.from(
+      { length: ITEMS_STATUS_MAX_IDS + 1 },
+      (_, index) => `item-${index}`,
+    );
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/status",
+      payload: { status: "read", itemIds },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(SourceItemsDataUpdateMultipleStatusForUser).not.toHaveBeenCalled();
+  });
+
+  test("accepts exactly the itemIds cap (boundary)", async () => {
+    const itemIds = Array.from(
+      { length: ITEMS_STATUS_MAX_IDS },
+      (_, index) => `item-${index}`,
+    );
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/status",
+      payload: { status: "read", itemIds },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(SourceItemsDataUpdateMultipleStatusForUser).toHaveBeenCalledTimes(1);
   });
 
   test("rejects an invalid sinceDate with 400 instead of a range error", async () => {

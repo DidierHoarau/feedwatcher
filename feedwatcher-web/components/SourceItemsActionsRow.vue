@@ -192,18 +192,32 @@ function onCancelMarkAll() {
   confirmAnchor.value = null;
 }
 
+// The server caps /items/status at 1000 ids per request; batch well below it
+// so "mark all displayed as read" works with any number of loaded items.
+const STATUS_BATCH_SIZE = 500;
+
+async function putStatusInBatches(status, ids) {
+  const serverUrl = (await Config.get()).SERVER_URL;
+  const authHeader = await AuthService.getAuthHeader();
+  for (let start = 0; start < ids.length; start += STATUS_BATCH_SIZE) {
+    await axios.put(
+      `${serverUrl}/items/status`,
+      {
+        status,
+        itemIds: ids.slice(start, start + STATUS_BATCH_SIZE),
+      },
+      authHeader,
+    );
+  }
+}
+
 async function applyMarkAllRead(items) {
   const sourceItemsStore = SourceItemsStore();
   const restoreIds = items
     .filter((item) => item.status !== "read")
     .map((item) => item.id);
   const itemIds = items.map((item) => item.id);
-  await axios
-    .put(
-      `${(await Config.get()).SERVER_URL}/items/status`,
-      { status: "read", itemIds },
-      await AuthService.getAuthHeader(),
-    )
+  await putStatusInBatches("read", itemIds)
     .then(() => {
       for (const item of items) {
         item.status = "read";
@@ -228,12 +242,7 @@ async function undoMarkAllRead(restoreIds) {
     return;
   }
   const sourceItemsStore = SourceItemsStore();
-  await axios
-    .put(
-      `${(await Config.get()).SERVER_URL}/items/status`,
-      { status: "unread", itemIds: restoreIds },
-      await AuthService.getAuthHeader(),
-    )
+  await putStatusInBatches("unread", restoreIds)
     .then(() => {
       EventBus.emit(EventTypes.ITEMS_UPDATED, {});
       return sourceItemsStore.fetch();

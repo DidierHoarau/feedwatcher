@@ -27,8 +27,8 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
 };
 
 const SUMMARY_PROMPT_MAX_CHARS = 5000;
-const LABELS_MAX_COUNT = 50;
-const LABEL_MAX_CHARS = 200;
+export const LABELS_MAX_COUNT = 50;
+export const LABEL_MAX_CHARS = 200;
 const IGNORED_FEED_IDS_MAX_COUNT = 200;
 const FEED_ID_MAX_CHARS = 128;
 

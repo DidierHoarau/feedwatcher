@@ -24,6 +24,7 @@ import {
   NewsletterMatchExistingSourceByUrl,
   NewsletterResolveProviderForUrl,
 } from "./NewsletterProvider";
+import { SourcesWithUserLock } from "./SourcesUserLock";
 
 const logger = OTelLogger().createModuleLogger("SourcesRoutes");
 
@@ -213,7 +214,32 @@ export class SourcesRoutes {
             : "Source Not Supported (No Processor Matching)",
         });
       }
-      await SourcesDataAdd(OTelRequestSpan(req), source);
+      // The duplicate pre-check above is advisory; re-check and insert under
+      // the per-user lock so two concurrent identical additions cannot both
+      // pass the check and create duplicate sources.
+      const conflicted = await SourcesWithUserLock(
+        userSession.userId,
+        async () => {
+          const freshSources = await SourcesDataListForUser(
+            OTelRequestSpan(req),
+            userSession.userId,
+          );
+          if (
+            NewsletterMatchExistingSourceByUrl(
+              freshSources,
+              req.body.url,
+              providerMeta,
+            )
+          ) {
+            return true;
+          }
+          await SourcesDataAdd(OTelRequestSpan(req), source);
+          return false;
+        },
+      );
+      if (conflicted) {
+        return res.status(409).send({ error: "Source Already Exists" });
+      }
       ProcessorsFetchSourceItems(OTelRequestSpan(req), source).catch((err) =>
         logger.error("Error fetching items for new source", err),
       );

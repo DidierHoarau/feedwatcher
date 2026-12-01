@@ -168,15 +168,79 @@ describe("SourcesIdRoutes (M1/L3)", () => {
     expect(SourceLabelsDataSetSourceLabels).not.toHaveBeenCalled();
   });
 
-  test("PUT with non-array labels leaves the labels untouched", async () => {
+  test("PUT with non-array labels is rejected with 400 and persists nothing", async () => {
     jest.mocked(SourcesDataGet).mockResolvedValue(newSource("user-1"));
     const response = await fastify.inject({
       method: "PUT",
       url: "/api/sources/source-1",
       payload: { name: "Renamed", labels: "news" },
     });
-    expect(response.statusCode).toBe(200);
+    expect(response.statusCode).toBe(400);
     expect(SourceLabelsDataSetSourceLabels).not.toHaveBeenCalled();
+    expect(SourcesDataUpdate).not.toHaveBeenCalled();
+  });
+
+  test("PUT rejects a name longer than 300 chars with 400", async () => {
+    jest.mocked(SourcesDataGet).mockResolvedValue(newSource("user-1"));
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/api/sources/source-1",
+      payload: { name: "a".repeat(301) },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(SourcesDataUpdate).not.toHaveBeenCalled();
+  });
+
+  test("PUT accepts a 300-char name (boundary)", async () => {
+    jest.mocked(SourcesDataGet).mockResolvedValue(newSource("user-1"));
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/api/sources/source-1",
+      payload: { name: "a".repeat(300) },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(SourcesDataUpdate).toHaveBeenCalled();
+  });
+
+  test("PUT rejects more than 50 labels with 400", async () => {
+    jest.mocked(SourcesDataGet).mockResolvedValue(newSource("user-1"));
+    const labels = Array.from({ length: 51 }, (_, index) => `label-${index}`);
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/api/sources/source-1",
+      payload: { name: "Renamed", labels },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(SourcesDataUpdate).not.toHaveBeenCalled();
+    expect(SourceLabelsDataSetSourceLabels).not.toHaveBeenCalled();
+  });
+
+  test("PUT rejects a label longer than 200 chars with 400", async () => {
+    jest.mocked(SourcesDataGet).mockResolvedValue(newSource("user-1"));
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/api/sources/source-1",
+      payload: { name: "Renamed", labels: ["x".repeat(201)] },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(SourceLabelsDataSetSourceLabels).not.toHaveBeenCalled();
+  });
+
+  test("PUT accepts 50 labels of 200 chars (boundary)", async () => {
+    jest.mocked(SourcesDataGet).mockResolvedValue(newSource("user-1"));
+    jest.mocked(SourceLabelsDataSetSourceLabels).mockResolvedValue(undefined);
+    const labels = Array(50).fill("x".repeat(200));
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/api/sources/source-1",
+      payload: { name: "Renamed", labels },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(SourceLabelsDataSetSourceLabels).toHaveBeenCalledWith(
+      expect.anything(),
+      "source-1",
+      labels,
+    );
   });
 
   test("PUT with a changed URL updates it and re-detects the processor", async () => {
