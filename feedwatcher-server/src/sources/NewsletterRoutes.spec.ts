@@ -97,9 +97,9 @@ describe("NewsletterRoutes", () => {
   let fastify: FastifyInstance;
   let storedSources: any[];
 
-  async function buildApp() {
+  async function buildApp(options?: { subscribeDeadlineMs?: number }) {
     fastify = Fastify();
-    await new NewsletterRoutes().getRoutes(fastify);
+    await new NewsletterRoutes().getRoutes(fastify, options);
     await fastify.ready();
   }
 
@@ -281,7 +281,7 @@ describe("NewsletterRoutes", () => {
       [{ feedIds: ["  "] }, "blank feed id"],
       [{ feedIds: ["a".repeat(129)] }, "oversized feed id"],
       [
-        { feedIds: Array.from({ length: 101 }, (_v, i) => `feed-${i}`) },
+        { feedIds: Array.from({ length: 26 }, (_v, i) => `feed-${i}`) },
         "too many feed ids",
       ],
       [{ feedIds: ["alpha"], label: 42 }, "non-string label"],
@@ -296,6 +296,84 @@ describe("NewsletterRoutes", () => {
       });
       expect(response.statusCode).toBe(400);
       expect(SourcesDataAdd).not.toHaveBeenCalled();
+    });
+
+    test("rejects a selection above the bulk cap with a clear 400", async () => {
+      const response = await fastify.inject({
+        method: "POST",
+        url: "/subscribe",
+        payload: {
+          feedIds: Array.from({ length: 26 }, (_v, i) => `feed-${i}`),
+        },
+      });
+
+      expect(response.statusCode).toBe(400);
+      const payload = JSON.parse(response.body);
+      expect(payload.error).toMatch(/at most 25/);
+      expect(payload.code).toBe("newsletter_too_many_feeds");
+      expect(NewsletterGetFeeds).not.toHaveBeenCalled();
+      expect(SourcesDataAdd).not.toHaveBeenCalled();
+    });
+
+    test("accepts exactly the cap", async () => {
+      const feeds = Array.from({ length: 25 }, (_v, i) => ({
+        providerFeedId: `feed-${i}`,
+        title: `feed-${i} title`,
+        senderName: `feed-${i} sender`,
+        senderEmail: `feed-${i}@example.com`,
+        itemCount: 5,
+        latestDate: "2026-10-27T06:00:00.000Z",
+        feedUrl: `https://newsletter.example/rss/feed-${i}.token`,
+      }));
+      jest.mocked(NewsletterGetFeeds).mockResolvedValue(feeds as any);
+
+      const response = await fastify.inject({
+        method: "POST",
+        url: "/subscribe",
+        payload: { feedIds: feeds.map((feed) => feed.providerFeedId) },
+      });
+
+      expect(response.statusCode).toBe(200);
+      const payload = JSON.parse(response.body);
+      expect(payload.added).toHaveLength(25);
+      expect(payload.failed).toEqual([]);
+      expect(SourcesDataAdd).toHaveBeenCalledTimes(25);
+    });
+
+    test("trips the overall deadline without failing the request", async () => {
+      await fastify.close();
+      await buildApp({ subscribeDeadlineMs: 20 });
+
+      let resolveBeta: () => void;
+      const betaPending = new Promise<void>((resolve) => {
+        resolveBeta = resolve;
+      });
+      jest
+        .mocked(ProcessorsCheckSource)
+        .mockImplementation(async (_span: any, source: any) => {
+          if (source.info.providerFeedId === "beta") {
+            await betaPending;
+          }
+          source.info.processorPath = "/processors/800-RssProcessor.js";
+          return null;
+        });
+
+      const response = await fastify.inject({
+        method: "POST",
+        url: "/subscribe",
+        payload: { feedIds: ["alpha", "beta"] },
+      });
+
+      expect(response.statusCode).toBe(200);
+      const payload = JSON.parse(response.body);
+      expect(payload.added.map((entry: any) => entry.feedId)).toEqual(["alpha"]);
+      expect(payload.failed).toEqual([
+        { feedId: "beta", error: "Subscription deadline reached." },
+      ]);
+      expect(SourcesDataAdd).toHaveBeenCalledTimes(1);
+
+      resolveBeta();
+      await new Promise((resolve) => setTimeout(resolve, 10));
     });
 
     test("returns 503 when the integration is disabled", async () => {

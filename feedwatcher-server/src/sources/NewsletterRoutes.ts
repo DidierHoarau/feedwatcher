@@ -30,12 +30,17 @@ import { SourcesWithUserLock } from "./SourcesUserLock";
 const logger = OTelLogger().createModuleLogger("NewsletterRoutes");
 
 const DEFAULT_LABEL = "Newsletters";
-const MAX_SUBSCRIBE_FEED_IDS = 100;
+const MAX_SUBSCRIBE_FEED_IDS = 25;
 const MAX_FEED_ID_CHARS = 128;
 const MAX_LABEL_CHARS = 200;
 const MAX_PROCESSOR_CONCURRENCY = 3;
 const PROCESSOR_CHECK_TIMEOUT_MS = 15000;
 const FIRST_FETCH_TIMEOUT_MS = 30000;
+const SUBSCRIBE_DEADLINE_MS = 60000;
+
+interface NewsletterRoutesOptions {
+  subscribeDeadlineMs?: number;
+}
 
 interface SubscribeBody {
   feedIds: string[];
@@ -127,7 +132,12 @@ function parseIncludeIgnored(input: any): boolean | null {
 
 export class NewsletterRoutes {
   //
-  public async getRoutes(fastify: FastifyInstance): Promise<void> {
+  public async getRoutes(
+    fastify: FastifyInstance,
+    options: NewsletterRoutesOptions = {},
+  ): Promise<void> {
+    const subscribeDeadlineMs =
+      options.subscribeDeadlineMs ?? SUBSCRIBE_DEADLINE_MS;
     interface GetCatalogue extends RequestGenericInterface {
       Querystring: CatalogueQuery;
     }
@@ -189,7 +199,17 @@ export class NewsletterRoutes {
       if (!userSession.isAuthenticated) {
         return res.status(403).send({ error: "Access Denied" });
       }
+      const subscribeDeadlineAt = Date.now() + subscribeDeadlineMs;
       const body: any = req.body || {};
+      if (
+        Array.isArray(body.feedIds) &&
+        body.feedIds.length > MAX_SUBSCRIBE_FEED_IDS
+      ) {
+        return res.status(400).send({
+          error: `Too many feeds: at most ${MAX_SUBSCRIBE_FEED_IDS} newsletters can be subscribed at once.`,
+          code: "newsletter_too_many_feeds",
+        });
+      }
       const feedIds = parseFeedIds(body.feedIds);
       if (!feedIds) {
         return res.status(400).send({ error: "Missing or invalid: feedIds" });
@@ -281,26 +301,67 @@ export class NewsletterRoutes {
       }
 
       // Processor detection fetches each feed: run it bounded so a large
-      // selection cannot open dozens of connections at once.
+      // selection cannot open dozens of connections at once. The whole fan-out
+      // is also capped by an overall deadline so the request always completes
+      // well within typical proxy/client timeouts.
       const checkPool = new PromisePool(
         processorConcurrency(),
         PROCESSOR_CHECK_TIMEOUT_MS,
       );
       const checked: { source: Source; feedId: string; error: string }[] = [];
-      await Promise.all(
-        candidates.map(({ seed, feedId }) =>
-          checkPool.add(async () => {
-            const error = await ProcessorsCheckSource(
-              OTelRequestSpan(req),
-              seed,
-            );
-            checked.push({ source: seed, feedId, error });
-          }),
-        ),
+      const remainingMs = Math.max(0, subscribeDeadlineAt - Date.now());
+      let deadlineReached = false;
+      const checkTasks = candidates.map(({ seed, feedId }) =>
+        checkPool.add(async () => {
+          if (deadlineReached) {
+            return;
+          }
+          const error = await ProcessorsCheckSource(OTelRequestSpan(req), seed);
+          checked.push({ source: seed, feedId, error });
+        }),
       );
+      let deadlineTimer: NodeJS.Timeout | undefined;
+      const deadline = new Promise<void>((resolve) => {
+        deadlineTimer = setTimeout(() => {
+          deadlineReached = true;
+          resolve();
+        }, remainingMs);
+      });
+      try {
+        await Promise.race([Promise.all(checkTasks), deadline]);
+      } finally {
+        if (deadlineTimer) {
+          clearTimeout(deadlineTimer);
+        }
+      }
+
+      // Snapshot the checks that completed in time: anything else is reported
+      // as failed, so no selected feed is silently dropped and late in-flight
+      // checks are never inserted.
+      const checkedSnapshot = checked.slice();
+      const checkedFeedIds = new Set(
+        checkedSnapshot.map((entry) => entry.feedId),
+      );
+      for (const candidate of candidates) {
+        if (!checkedFeedIds.has(candidate.feedId)) {
+          failed.push({
+            feedId: candidate.feedId,
+            error: deadlineReached
+              ? "Subscription deadline reached."
+              : "The subscription check did not complete in time.",
+          });
+        }
+      }
+      if (deadlineReached && candidates.length > checkedFeedIds.size) {
+        logger.warn(
+          `Newsletter subscribe deadline reached: ${
+            candidates.length - checkedFeedIds.size
+          } feed(s) not checked in time.`,
+        );
+      }
 
       const insertable: Source[] = [];
-      for (const candidate of checked) {
+      for (const candidate of checkedSnapshot) {
         if (!candidate.source.info?.processorPath) {
           failed.push({
             feedId: candidate.feedId,

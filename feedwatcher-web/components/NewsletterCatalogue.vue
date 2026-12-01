@@ -66,8 +66,19 @@
           </button>
         </div>
 
-        <div v-if="notice" class="catalogue-notice">
-          <i class="bi bi-check-circle-fill"></i> {{ notice }}
+        <div
+          v-if="notice"
+          class="catalogue-notice"
+          :class="{ 'catalogue-notice-error': noticeError }"
+        >
+          <i
+            :class="
+              noticeError
+                ? 'bi bi-exclamation-triangle-fill'
+                : 'bi bi-check-circle-fill'
+            "
+          ></i>
+          {{ notice }}
         </div>
 
         <div class="catalogue-list">
@@ -190,6 +201,10 @@ const STATE_LABELS = {
   ignored: "Ignored",
 };
 
+// Must match MAX_SUBSCRIBE_FEED_IDS in
+// feedwatcher-server/src/sources/NewsletterRoutes.ts.
+const MAX_BULK_SUBSCRIBE = 25;
+
 export default {
   data() {
     return {
@@ -203,6 +218,7 @@ export default {
       selectedFeedIds: [],
       label: "Newsletters",
       notice: "",
+      noticeError: false,
       subscribing: false,
       addingFeedId: "",
       savingIgnore: false,
@@ -245,6 +261,7 @@ export default {
       this.loading = true;
       this.error = "";
       this.notice = "";
+      this.noticeError = false;
       try {
         const res = await axios.get(
           `${(await Config.get()).SERVER_URL}/sources/newsletter`,
@@ -284,6 +301,11 @@ export default {
       );
     },
     async addSelected() {
+      if (this.selectedFeedIds.length > MAX_BULK_SUBSCRIBE) {
+        this.noticeError = true;
+        this.notice = `Select at most ${MAX_BULK_SUBSCRIBE} newsletters at once (you selected ${this.selectedFeedIds.length}).`;
+        return;
+      }
       await this.subscribe(this.selectedFeedIds.slice(), false);
     },
     async addOne(feed, includeIgnored) {
@@ -322,9 +344,15 @@ export default {
         if (failed && data.failed[0] && data.failed[0].error) {
           notice += ` ${data.failed[0].error}`;
         }
+        this.noticeError = false;
         this.notice = notice;
       } catch (err) {
-        handleError(err);
+        if (err.response?.status === 400) {
+          this.noticeError = true;
+          this.notice = this.errorMessage(err);
+        } else {
+          handleError(err);
+        }
       }
       this.subscribing = false;
     },
@@ -478,6 +506,11 @@ export default {
   background: var(--color-primary-light);
   color: var(--color-primary-text);
   font-size: var(--font-sm);
+}
+
+.catalogue-notice-error {
+  background: var(--color-error-bg);
+  color: var(--color-danger);
 }
 
 .catalogue-list {
