@@ -127,6 +127,15 @@ describe("database migration", () => {
     expect(await dbVersion()).toBe(16);
   });
 
+  it("declares metadata.value as TEXT on a fresh database", async () => {
+    const cols = await DbUtilsQuerySQL(
+      undefined,
+      "SELECT type FROM pragma_table_info('metadata') WHERE name = 'value'",
+    );
+    expect(cols).toHaveLength(1);
+    expect(String(cols[0].type).toUpperCase()).toBe("TEXT");
+  });
+
   it("re-applying the migrations is a no-op", async () => {
     await expect(
       DbUtilsInit(undefined, config, SQL_DIR),

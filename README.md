@@ -118,6 +118,8 @@ FeedWatcher supports **SQLite only** (`DATABASE_TYPE=sqlite`, the default). The 
 
 The scheduler gauges are served from in-memory counters: they are updated as items change, reconciled at startup and after the orphan cleanup, and the orphan cleanup runs at most once every 24 hours (it used to run every cycle).
 
+The `metadata` table declares `value` as `TEXT` because it stores both string secrets (the JWT signing key and the VAPID keys) and the integer `db_version`, which is read with `CAST(value AS INTEGER)`. The declared type is only applied to fresh databases (`CREATE TABLE IF NOT EXISTS`): existing databases keep their column type, which is harmless under SQLite dynamic typing. The `metadata` table also records the applied migration versions, so it must never be dropped or rebuilt in a migration — losing its `db_version` rows would re-run every past migration.
+
 ### Data export (JSON)
 
 Besides the OPML import/export, the server can export the caller's sources and items as JSON. The `Settings → Import / Export` page offers two JSON buttons, and the endpoint can also be called directly:
