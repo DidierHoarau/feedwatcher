@@ -170,7 +170,22 @@ describe("useItemKeyboardNav", () => {
     expect(onOpenItem).toHaveBeenCalledWith({ item, openReader: true });
 
     pressKey("v");
-    expect(window.open).toHaveBeenCalledWith("https://example.com/a", "_blank");
+    expect(window.open).toHaveBeenCalledWith(
+      "https://example.com/a",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    wrapper.unmount();
+  });
+
+  test("v does not open an item whose url is not http(s)", () => {
+    const item = newItem({ url: "javascript:alert(1)" });
+    const wrapper = mountComposable([item]);
+    stubCard("item-1");
+
+    pressKey("j");
+    pressKey("v");
+    expect(window.open).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 

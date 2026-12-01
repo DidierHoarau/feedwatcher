@@ -1,6 +1,7 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { parseFeed } = require("@rowanmanning/feed-parser");
 const { fetchText } = require("./lib/ssrf-http");
+const { sanitizeFeedItemUrl } = require("./lib/feed-item-url");
 
 const FETCH_TIMEOUT_MS = 10000;
 const MAX_FEED_BYTES = 5 * 1024 * 1024;
@@ -52,9 +53,11 @@ module.exports = {
     const fetchTime = new Date();
     const sourceItems = [];
     feed.items.forEach((item) => {
-      // Fall back to the guid when the feed item has no link; without either
-      // the item cannot be opened or deduplicated, so skip it.
-      const url = item.url || item.id;
+      // Fall back to the guid when the feed item has no link; without a usable
+      // identity the item cannot be opened or deduplicated, so skip it. Only
+      // absolute http(s) URLs are kept so a hostile feed cannot inject a
+      // javascript:/data:/file: link that the web app would open.
+      const url = sanitizeFeedItemUrl(item.url) || sanitizeFeedItemUrl(item.id);
       if (!url) {
         return;
       }

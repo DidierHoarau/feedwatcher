@@ -1,6 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import axios from "axios";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, test, vi } from "vitest";
 import { reactive } from "vue";
 import SourceItem from "~~/components/SourceItem.vue";
 import { EventBus, EventTypes } from "~~/services/EventBus";
@@ -278,6 +278,35 @@ describe("SourceItem podcast played state", () => {
         .findAll("button")
         .find((b) => b.attributes("aria-label") === "Mark as played (skip)"),
     ).toBeUndefined();
+    wrapper.unmount();
+  });
+});
+
+describe("SourceItem external open", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test("opens a safe http(s) item in a new tab without opener access", () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const url = "https://example.com/article";
+    const wrapper = mount(SourceItem, { props: { item: newItem({ url }) } });
+
+    wrapper.vm.openItemExternal();
+
+    expect(openSpy).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+    wrapper.unmount();
+  });
+
+  test("does not open an item whose url is not http(s)", () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const wrapper = mount(SourceItem, {
+      props: { item: newItem({ url: "javascript:alert(1)" }) },
+    });
+
+    wrapper.vm.openItemExternal();
+
+    expect(openSpy).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 });

@@ -265,3 +265,80 @@ describe("Podcast processor: Podcast feed detection", () => {
     20000
   );
 });
+
+describe("Podcast processor: item URL sanitisation", () => {
+  const publicLookup = [{ address: "93.184.216.34", family: 4 }] as any;
+  let getSpy: jest.SpyInstance;
+  let lookupSpy: jest.SpyInstance;
+
+  const UNSAFE_URL_FEED_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+  <channel>
+    <title>Test Podcast</title>
+    <item>
+      <title>Script Link Episode</title>
+      <link>javascript:alert(1)</link>
+      <guid>episode-safe-guid</guid>
+      <enclosure url="https://example.com/script.mp3" type="audio/mpeg" length="12345"/>
+    </item>
+    <item>
+      <title>Data Link Episode</title>
+      <link>data:text/html,<script>alert(1)</script></link>
+      <enclosure url="https://example.com/data.mp3" type="audio/mpeg" length="12345"/>
+    </item>
+    <item>
+      <title>Http Link Episode</title>
+      <link>http://example.com/plain</link>
+      <enclosure url="https://example.com/plain.mp3" type="audio/mpeg" length="12345"/>
+    </item>
+    <item>
+      <title>Https Link Episode</title>
+      <link>https://example.com/secure</link>
+      <enclosure url="https://example.com/secure.mp3" type="audio/mpeg" length="12345"/>
+    </item>
+  </channel>
+</rss>`;
+
+  afterEach(() => {
+    getSpy?.mockRestore();
+    lookupSpy?.mockRestore();
+    jest.restoreAllMocks();
+  });
+
+  test("drops non-http webpage URLs and keeps absolute http(s) ones", async () => {
+    lookupSpy = jest
+      .spyOn(dns.promises, "lookup")
+      .mockResolvedValue(publicLookup);
+    getSpy = jest.spyOn(axios, "get").mockResolvedValue({
+      status: 200,
+      headers: { "content-type": "application/rss+xml" },
+      data: UNSAFE_URL_FEED_XML,
+    } as any);
+    const source = new Source();
+    source.info = { url: "https://example.com/podcast.xml" };
+
+    const sourceItems = await processor.fetchLatest(source, null);
+
+    const byTitle: Record<string, any> = Object.fromEntries(
+      sourceItems.map((item: any) => [item.title, item])
+    );
+
+    expect(byTitle["Script Link Episode"].url).toBe("");
+    expect(byTitle["Script Link Episode"].info.itemId).toBe(
+      "episode-safe-guid"
+    );
+
+    expect(byTitle["Data Link Episode"].url).toBe("");
+    expect(byTitle["Data Link Episode"].info.itemId).toBe(
+      "https://example.com/data.mp3"
+    );
+
+    expect(byTitle["Http Link Episode"].url).toBe("http://example.com/plain");
+    expect(byTitle["Http Link Episode"].info.itemId).toBeUndefined();
+
+    expect(byTitle["Https Link Episode"].url).toBe(
+      "https://example.com/secure"
+    );
+    expect(byTitle["Https Link Episode"].info.itemId).toBeUndefined();
+  });
+});

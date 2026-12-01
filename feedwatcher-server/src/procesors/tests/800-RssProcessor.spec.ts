@@ -207,3 +207,73 @@ describe("RSS processor SSRF protection", () => {
     expect(axios.get).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("RSS processor item URL sanitisation", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(dns.promises.lookup).mockResolvedValue(publicLookup);
+  });
+
+  const ITEM_URL_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Unsafe Feed</title>
+    <item>
+      <title>Script link</title>
+      <link>javascript:alert(1)</link>
+    </item>
+    <item>
+      <title>Data link</title>
+      <link>data:text/html,<script>alert(1)</script></link>
+    </item>
+    <item>
+      <title>Relative link with guid</title>
+      <link>/relative/path</link>
+      <guid>https://example.com/relative-guid</guid>
+    </item>
+    <item>
+      <title>Protocol-relative link with guid</title>
+      <link>//evil.example/x</link>
+      <guid>https://example.com/protocol-guid</guid>
+    </item>
+    <item>
+      <title>Mailto guid only</title>
+      <guid>mailto:a@example.com</guid>
+    </item>
+    <item>
+      <title>Script link with ftp guid</title>
+      <link>javascript:alert(1)</link>
+      <guid>ftp://example.com/x</guid>
+    </item>
+    <item>
+      <title>Http link</title>
+      <link>http://example.com/plain</link>
+    </item>
+    <item>
+      <title>Https link</title>
+      <link>https://example.com/secure</link>
+    </item>
+  </channel>
+</rss>`;
+
+  test("drops non-http identity and keeps absolute http(s) links", async () => {
+    mockFeedResponse(ITEM_URL_XML);
+    const source = new Source();
+    source.info = { url: "https://example.com/feed" };
+
+    const sourceItems = await processor.fetchLatest(source, null);
+
+    expect(sourceItems.map((item: any) => item.title)).toEqual([
+      "Relative link with guid",
+      "Protocol-relative link with guid",
+      "Http link",
+      "Https link",
+    ]);
+    expect(sourceItems.map((item: any) => item.url)).toEqual([
+      "https://example.com/relative-guid",
+      "https://example.com/protocol-guid",
+      "http://example.com/plain",
+      "https://example.com/secure",
+    ]);
+  });
+});

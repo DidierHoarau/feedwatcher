@@ -149,6 +149,7 @@ import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
 import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
 import { PreferencesService } from "~~/services/PreferencesService";
+import { isSafeHttpUrl } from "~~/services/SafeUrl";
 
 // Built via concatenation: SFC tooling ends the <script> block at the first
 // literal closing tag, even inside a string.
@@ -343,8 +344,8 @@ export default {
       EventBus.emit(EventTypes.OPEN_ITEM_TAGS, { item: this.item });
     },
     openItemExternal() {
-      if (this.item.url) {
-        window.open(this.item.url, "_blank");
+      if (isSafeHttpUrl(this.item?.url)) {
+        window.open(this.item.url, "_blank", "noopener,noreferrer");
       }
     },
     async markReadStatus(status) {
