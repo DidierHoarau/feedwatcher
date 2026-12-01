@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import SourceList from "~~/components/SourceList.vue";
 import { SourceItemsStore } from "~~/stores/SourceItemsStore";
 import { SourcesStore } from "~~/stores/SourcesStore";
+import { EventBus, EventTypes } from "~~/services/EventBus";
 
 vi.mock("axios");
 
@@ -219,5 +220,23 @@ describe("SourceList tree indentation", () => {
       "bi-car-front",
     );
     wrapper.unmount();
+  });
+
+  test("unregisters its SOURCES_UPDATED listener on unmount", async () => {
+    const onSpy = vi.spyOn(EventBus, "on");
+    const offSpy = vi.spyOn(EventBus, "off");
+
+    const wrapper = await mountWithSources();
+    const onCall = onSpy.mock.calls.find(
+      ([type]) => type === EventTypes.SOURCES_UPDATED,
+    );
+    expect(onCall).toBeTruthy();
+    const handler = onCall![1];
+
+    wrapper.unmount();
+
+    expect(offSpy).toHaveBeenCalledWith(EventTypes.SOURCES_UPDATED, handler);
+    onSpy.mockRestore();
+    offSpy.mockRestore();
   });
 });

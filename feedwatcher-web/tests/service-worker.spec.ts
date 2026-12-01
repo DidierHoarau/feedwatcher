@@ -71,7 +71,7 @@ function createHarness() {
   };
   vm.runInNewContext(SW_SOURCE, sandbox);
 
-  const dispatch = (type: string, event: any) => {
+  const invoke = (type: string, event: any) => {
     const handler = listeners.get(type);
     if (!handler) throw new Error(`No ${type} listener registered`);
     handler(event);
@@ -84,8 +84,16 @@ function createHarness() {
     sandbox,
     dispatchFetch: (request: any) => {
       let responded: Promise<any> | undefined;
-      dispatch("fetch", { request, respondWith: (p: any) => (responded = p) });
+      invoke("fetch", { request, respondWith: (p: any) => (responded = p) });
       return responded;
+    },
+    dispatchEvent: (type: string, event: any) => {
+      let pending: Promise<any> | undefined;
+      invoke(type, {
+        ...event,
+        waitUntil: (p: Promise<any>) => (pending = p),
+      });
+      return pending;
     },
   };
 }
@@ -141,5 +149,99 @@ describe("public/sw.js build manifest passthrough", () => {
     const response = await harness.dispatchFetch(new Request(assetUrl));
 
     expect(await response.text()).toBe("cached entry");
+  });
+});
+
+describe("public/sw.js navigation and API routing", () => {
+  let harness: ReturnType<typeof createHarness>;
+
+  beforeEach(() => {
+    harness = createHarness();
+  });
+
+  it("serves SPA navigations network-first even when a stale copy is cached", async () => {
+    const url = `${ORIGIN}/sources/source-1`;
+    harness.stores.set(
+      "fw-v3-dynamic",
+      new Map([[url, new Response("stale page", { status: 200 })]]),
+    );
+    harness.fetchMock.mockResolvedValueOnce(
+      new Response("fresh page", { status: 200 }),
+    );
+
+    // A navigation request cannot be built with `new Request(url, { mode:
+    // "navigate" })` in Node, so pass a fetch-event-shaped plain object.
+    const request = {
+      url,
+      method: "GET",
+      mode: "navigate",
+      headers: new Headers(),
+    };
+    const response = await harness.dispatchFetch(request);
+
+    expect(await response.text()).toBe("fresh page");
+    expect(harness.fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("still serves API GETs stale-while-revalidate", async () => {
+    const apiUrl = `${ORIGIN}/api/sources`;
+    harness.stores.set(
+      "fw-v3-dynamic",
+      new Map([[apiUrl, new Response("cached api", { status: 200 })]]),
+    );
+    harness.fetchMock.mockResolvedValue(
+      new Response("fresh api", { status: 200 }),
+    );
+
+    const response = await harness.dispatchFetch(new Request(apiUrl));
+
+    expect(await response.text()).toBe("cached api");
+    expect(harness.fetchMock).toHaveBeenCalled();
+  });
+});
+
+describe("public/sw.js notificationclick", () => {
+  let harness: ReturnType<typeof createHarness>;
+
+  beforeEach(() => {
+    harness = createHarness();
+  });
+
+  it("navigates a focused window to the notification payload url", async () => {
+    const order: string[] = [];
+    const client = {
+      focus: vi.fn(async () => {
+        order.push("focus");
+      }),
+      navigate: vi.fn(async () => {
+        order.push("navigate");
+        return null;
+      }),
+    };
+    harness.sandbox.self.clients.matchAll.mockResolvedValue([client]);
+    const close = vi.fn();
+
+    const pending = harness.dispatchEvent("notificationclick", {
+      notification: { close, data: { url: "/sources" } },
+    });
+    await pending;
+
+    expect(client.navigate).toHaveBeenCalledWith("/sources");
+    expect(client.focus).toHaveBeenCalled();
+    expect(close).toHaveBeenCalled();
+    expect(order).toEqual(["navigate", "focus"]);
+  });
+
+  it("opens the payload url when no window is open", async () => {
+    harness.sandbox.self.clients.matchAll.mockResolvedValue([]);
+
+    const pending = harness.dispatchEvent("notificationclick", {
+      notification: { close: vi.fn(), data: { url: "/sources" } },
+    });
+    await pending;
+
+    expect(harness.sandbox.self.clients.openWindow).toHaveBeenCalledWith(
+      "/sources",
+    );
   });
 });
