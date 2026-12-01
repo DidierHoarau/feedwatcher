@@ -183,6 +183,9 @@ export async function AuthGetUserSession(req: any): Promise<UserSession> {
       OTelRequestSpan(req),
     );
     try {
+      // Intentional per-request read: it is how a token revoked by a password
+      // change (tokenVersion bump) is rejected without a cache. Negligible at
+      // homelab scale; add caching only if profiling shows it matters.
       const usersRaw = await DbUtilsQuerySQL(
         span,
         "SELECT tokenVersion FROM users WHERE id = ?",

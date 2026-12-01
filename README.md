@@ -102,6 +102,8 @@ spec:
 
 Check the [docs/deployments](docs/deployments) for more examples of deployments.
 
+If the deployment sits behind a reverse proxy or an ingress, set `TRUST_PROXY` so the login rate limit keys on the real client address — see [Reverse proxy and client address](#reverse-proxy-and-client-address).
+
 # Configuration
 
 Configuration values can be set via environment variables or through the `config.json` file. Environment variables take precedence over config file values, which take precedence over defaults.
@@ -188,10 +190,23 @@ Bookmarks are stored per user and item. Each user can bookmark an item once: boo
 | `SOURCE_FETCH_FREQUENCY`       | Interval between source fetches in milliseconds | `1800000` (30 min)  |
 | `PROCESSOR_CONCURRENCY`        | Number of concurrent source fetches             | `2`                 |
 | `SOURCE_ALLOW_PRIVATE_NETWORK` | Allow source URLs and URL previews to resolve private/special-use IP ranges (self-hosted/home-lab). Disables SSRF protection; keep `false` on shared or public instances | `false` |
+| `TRUST_PROXY`                  | Trust reverse-proxy forwarding headers so the login rate limit (10/min) keys on the real client. `false` ignores `X-Forwarded-For` (spoof-proof); `true` trusts the immediate proxy; or a comma-separated list of trusted IPs/CIDRs (e.g. `127.0.0.1/32,::1/128`) | `false` |
 
 Sessions slide: the web client renews its token on startup, when the tab becomes visible or the window is focused, and once less than 20% of the token lifetime remains. The whole session is capped at `JWT_SESSION_MAX_DURATION` (90 days) from the first login. This is the standard policy documented in [`common-utils`](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/auth-session-policy.md); both fields are declared with `addConfigField`, so a `config.json` or environment value survives a reload, and the server validates them with `AuthSessionPolicyLog(config, { app: "feedwatcher", ... })` at startup.
 
 > **Pitfall:** on `@devopsplaybook.io/common-utils` <= 2.9.2, a subclass field override is silently discarded on `reload()` unless the field is also declared with `this.addConfigField({ field: "..." })`. This app requires `^2.11.0`.
+
+### Reverse proxy and client address
+
+When FeedWatcher runs behind a reverse proxy (the bundled [feedwatcher-proxy](feedwatcher-proxy/README.md) or any other), every request reaches the server from the proxy's address. The login rate limit (10 attempts per minute) keys on the client IP, so without cooperation all users would share a single bucket and ten failed logins by anyone would lock login for everyone.
+
+Set `TRUST_PROXY` on the server to tell Fastify how far to trust the forwarding headers:
+
+- `false` (default) — `X-Forwarded-For` is ignored and the client address is the direct peer. Keep this when the server port is reachable directly; a client then cannot spoof its address.
+- `true` — trust the immediate proxy only. The client address becomes the right-most `X-Forwarded-For` value added by that proxy; extra client-supplied hops are ignored.
+- a comma-separated list of IPs/CIDRs (e.g. `127.0.0.1/32,::1/128`) — trust the direct peer only when it is in the list; use this for multiple proxies or an explicit address.
+
+Enabling trust is only safe when the server port is not directly reachable by clients and the proxy controls `X-Forwarded-For`. The value is validated and read at startup (an invalid value stops the server with a clear error), so restart the application after changing it. The effective setting is logged once at startup (`Proxy trust: …`).
 
 ### Source Health
 

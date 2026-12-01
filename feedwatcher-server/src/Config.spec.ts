@@ -8,7 +8,11 @@ import {
 import { Config } from "./Config";
 
 describe("session configuration", () => {
-  const ENV_KEYS = ["JWT_VALIDITY_DURATION", "JWT_SESSION_MAX_DURATION"];
+  const ENV_KEYS = [
+    "JWT_VALIDITY_DURATION",
+    "JWT_SESSION_MAX_DURATION",
+    "TRUST_PROXY",
+  ];
   const savedEnv: Record<string, string | undefined> = {};
   let tmpDir: string;
 
@@ -62,6 +66,31 @@ describe("session configuration", () => {
 
     expect(config.JWT_VALIDITY_DURATION).toBe(3600);
     expect(config.JWT_SESSION_MAX_DURATION).toBe(7200);
+  });
+
+  test("TRUST_PROXY defaults to disabled", async () => {
+    const config = newConfig();
+    await config.reload();
+
+    expect(config.TRUST_PROXY).toBe("false");
+  });
+
+  test("TRUST_PROXY reads the environment value and keeps it across reloads", async () => {
+    process.env.TRUST_PROXY = "true";
+    const config = newConfig();
+    await config.reload();
+    expect(config.TRUST_PROXY).toBe("true");
+
+    await config.reload();
+    expect(config.TRUST_PROXY).toBe("true");
+  });
+
+  test("TRUST_PROXY keeps a comma-separated list verbatim", async () => {
+    process.env.TRUST_PROXY = "127.0.0.1/32,::1/128";
+    const config = newConfig();
+    await config.reload();
+
+    expect(config.TRUST_PROXY).toBe("127.0.0.1/32,::1/128");
   });
 
   test("matches the documented session policy", async () => {

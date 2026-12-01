@@ -13,6 +13,7 @@ import Fastify from "fastify";
 import * as path from "path";
 import { ConfigGet } from "./Config";
 import { ConfigWatcherStart } from "./ConfigWatcher";
+import { ProxyTrustParse, TrustProxySetting } from "./ProxyTrust";
 import {
   OTelLogger,
   OTelSetMeter,
@@ -46,6 +47,17 @@ import { UsersRoutes } from "./users/UsersRoutes";
 
 const logger = OTelLogger().createModuleLogger("app");
 
+// Proxy trust is security-sensitive: an invalid value must stop the boot
+// rather than silently fall back to a possibly weaker/stronger setting.
+function proxyTrustOrExit(raw: unknown): TrustProxySetting {
+  try {
+    return ProxyTrustParse(raw);
+  } catch (err) {
+    logger.error(`Invalid TRUST_PROXY configuration: ${err.message}`);
+    process.exit(1);
+  }
+}
+
 logger.info("====== Starting FeedWatcher Server ======");
 
 // Last-resort net: an unhandled rejection must never take the whole service
@@ -61,6 +73,8 @@ Promise.resolve().then(async () => {
   //
   const config = ConfigGet();
   await config.reload((msg) => logger.info(msg));
+  const proxyTrust = proxyTrustOrExit(config.TRUST_PROXY);
+  logger.info(`Proxy trust: ${proxyTrust.description}`);
   AuthSessionPolicyLog(config, {
     app: "feedwatcher",
     logger: (message: string) => logger.info(message),
@@ -102,7 +116,7 @@ Promise.resolve().then(async () => {
 
   // API
 
-  const fastify = Fastify({});
+  const fastify = Fastify({ trustProxy: proxyTrust.trustProxy });
 
   SecurityHeadersRegister(fastify);
 
