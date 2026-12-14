@@ -123,8 +123,8 @@ describe("database migration", () => {
     expect(tables).toHaveLength(1);
   });
 
-  it("records db_version 16", async () => {
-    expect(await dbVersion()).toBe(16);
+  it("records db_version 17", async () => {
+    expect(await dbVersion()).toBe(17);
   });
 
   it("declares metadata.value as TEXT on a fresh database", async () => {
@@ -140,7 +140,7 @@ describe("database migration", () => {
     await expect(
       DbUtilsInit(undefined, config, SQL_DIR),
     ).resolves.toBeUndefined();
-    expect(await dbVersion()).toBe(16);
+    expect(await dbVersion()).toBe(17);
   });
 
   it("ships the library DDL verbatim in init-0016.sql", () => {
