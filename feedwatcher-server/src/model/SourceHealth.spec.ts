@@ -195,18 +195,18 @@ describe("SourceHealth", () => {
   describe("SourceIsDueForFetch", () => {
     //
     test("should be due when never fetched", () => {
-      expect(SourceIsDueForFetch({}, HOUR, NOW, DAY)).toBe(true);
-      expect(SourceIsDueForFetch(null, HOUR, NOW, DAY)).toBe(true);
+      expect(SourceIsDueForFetch({}, HOUR, NOW, DAY, () => 0.5)).toBe(true);
+      expect(SourceIsDueForFetch(null, HOUR, NOW, DAY, () => 0.5)).toBe(true);
     });
 
     test("should not be due when fetched within frequency", () => {
       const info = { dateFetched: new Date(NOW - HOUR / 2).toISOString() };
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(false);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(false);
     });
 
     test("should be due when fetched after frequency", () => {
       const info = { dateFetched: new Date(NOW - 2 * HOUR).toISOString() };
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(true);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(true);
     });
 
     test("should support per-source fetch frequency override", () => {
@@ -214,7 +214,7 @@ describe("SourceHealth", () => {
         dateFetched: new Date(NOW - 2 * HOUR).toISOString(),
         fetchFrequency: 6 * HOUR,
       };
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(false);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(false);
     });
 
     test("should apply backoff to failing sources based on last attempt", () => {
@@ -224,7 +224,7 @@ describe("SourceHealth", () => {
         fetchErrorCount: 2,
       };
       // Backoff for 2 errors = 2h from last attempt: not due yet.
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(false);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(false);
     });
 
     test("should be due when backoff elapsed", () => {
@@ -232,7 +232,7 @@ describe("SourceHealth", () => {
         lastAttemptDate: new Date(NOW - 5 * HOUR).toISOString(),
         fetchErrorCount: 2,
       };
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(true);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(true);
     });
 
     test("should cap the backoff at the maximum", () => {
@@ -241,12 +241,12 @@ describe("SourceHealth", () => {
         fetchErrorCount: 20,
       };
       // Backoff capped at 24h: due again after 25h.
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(true);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(true);
       const recent = {
         lastAttemptDate: new Date(NOW - DAY + HOUR).toISOString(),
         fetchErrorCount: 20,
       };
-      expect(SourceIsDueForFetch(recent, HOUR, NOW, DAY)).toBe(false);
+      expect(SourceIsDueForFetch(recent, HOUR, NOW, DAY, () => 0.5)).toBe(false);
     });
 
     test("should fall back to dateFetched when no lastAttemptDate", () => {
@@ -255,11 +255,11 @@ describe("SourceHealth", () => {
         fetchErrorCount: 2,
       };
       // Backoff = 2h from dateFetched: not due yet.
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(false);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(false);
     });
 
     test("should ignore invalid dates and be due", () => {
-      expect(SourceIsDueForFetch({ dateFetched: "invalid" }, HOUR, NOW, DAY)).toBe(
+      expect(SourceIsDueForFetch({ dateFetched: "invalid" }, HOUR, NOW, DAY, () => 0.5)).toBe(
         true,
       );
     });
@@ -270,7 +270,7 @@ describe("SourceHealth", () => {
         fetchErrorCount: 12,
         autoDisabled: true,
       };
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(false);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(false);
     });
 
     test("should not be due while the Retry-After delay has not elapsed", () => {
@@ -279,7 +279,7 @@ describe("SourceHealth", () => {
         fetchErrorCount: 1,
         retryAfterUntil: new Date(NOW + HOUR).toISOString(),
       };
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(false);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(false);
     });
 
     test("should be due again once the Retry-After delay elapsed", () => {
@@ -289,7 +289,7 @@ describe("SourceHealth", () => {
         retryAfterUntil: new Date(NOW - HOUR).toISOString(),
       };
       // Normal backoff applies again: 1 error = 1h from the last attempt.
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(true);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(true);
     });
 
     test("should ignore an invalid Retry-After date", () => {
@@ -297,7 +297,26 @@ describe("SourceHealth", () => {
         dateFetched: new Date(NOW - 2 * HOUR).toISOString(),
         retryAfterUntil: "not-a-date",
       };
-      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY)).toBe(true);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0.5)).toBe(true);
+    });
+
+    test("should jitter the backoff between 80% and 120%", () => {
+      const info = {
+        lastAttemptDate: new Date(NOW - 1.7 * HOUR).toISOString(),
+        fetchErrorCount: 2,
+      };
+      // Backoff for 2 errors = 2h: 0.8x is 1.6h (due), 1.2x is 2.4h (not due).
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 0)).toBe(true);
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 1)).toBe(false);
+    });
+
+    test("should keep the jittered backoff within the maximum", () => {
+      const info = {
+        lastAttemptDate: new Date(NOW - (DAY + 1)).toISOString(),
+        fetchErrorCount: 20,
+      };
+      // Uncapped 1.2x jitter would be 28.8h; capping at 24h makes it due.
+      expect(SourceIsDueForFetch(info, HOUR, NOW, DAY, () => 1)).toBe(true);
     });
   });
 });

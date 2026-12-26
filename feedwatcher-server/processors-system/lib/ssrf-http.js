@@ -12,8 +12,46 @@ const axios = axiosModule.get ? axiosModule : axiosModule.default;
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_MAX_CONTENT_LENGTH = 2 * 1024 * 1024;
 const DEFAULT_MAX_REDIRECTS = 3;
+const MAX_CACHED_AGENTS = 128;
 const USER_AGENT =
   "Mozilla/5.0 (compatible; FeedWatcher/1.0; +https://github.com/didierhoarau/feedwatcher)";
+
+// Keep-alive agents keyed by validated protocol/address/family. Reusing the
+// socket avoids a fresh DNS/TCP/TLS handshake per fetch while the pinned
+// lookup keeps the connection bound to the address validated for that key.
+const agentCache = new Map();
+
+function getAgent(validated) {
+  const key = `${validated.url.protocol}//${validated.address}:${validated.family}`;
+  let agent = agentCache.get(key);
+  if (agent) {
+    return agent;
+  }
+  const Agent = validated.url.protocol === "https:" ? https.Agent : http.Agent;
+  agent = new Agent({
+    keepAlive: true,
+    keepAliveMsecs: 1000,
+    maxSockets: 8,
+    maxFreeSockets: 2,
+    timeout: 30000,
+    lookup: createPinnedLookup(validated.address, validated.family),
+  });
+  if (agentCache.size >= MAX_CACHED_AGENTS) {
+    const oldestKey = agentCache.keys().next().value;
+    const oldestAgent = agentCache.get(oldestKey);
+    agentCache.delete(oldestKey);
+    oldestAgent.destroy();
+  }
+  agentCache.set(key, agent);
+  return agent;
+}
+
+function closeAgents() {
+  for (const agent of agentCache.values()) {
+    agent.destroy();
+  }
+  agentCache.clear();
+}
 
 const blockedIPv4 = new net.BlockList();
 for (const [network, prefix] of [
@@ -227,11 +265,7 @@ async function fetchText(urlRaw, options = {}) {
       allowPrivateNetwork: allowPrivateNetworkOverride,
     });
     const isHttps = validated.url.protocol === "https:";
-    const Agent = isHttps ? https.Agent : http.Agent;
-    const agent = new Agent({
-      keepAlive: false,
-      lookup: createPinnedLookup(validated.address, validated.family),
-    });
+    const agent = getAgent(validated);
     let response;
     try {
       response = await axios.get(validated.url.toString(), {
@@ -251,8 +285,6 @@ async function fetchText(urlRaw, options = {}) {
         throw new SsrfHttpError("Response too large", 413);
       }
       throw new SsrfHttpError("Failed to fetch URL", 502);
-    } finally {
-      agent.destroy();
     }
     if (response.status === 304) {
       return {
@@ -306,4 +338,5 @@ module.exports = {
   isPrivateAddress,
   validateUrl,
   fetchText,
+  closeAgents,
 };

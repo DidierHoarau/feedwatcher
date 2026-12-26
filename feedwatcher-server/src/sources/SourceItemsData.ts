@@ -256,20 +256,15 @@ export async function SourceItemsDataGetLastForSource(
   context: Span,
   sourceId: string,
 ): Promise<SourceItem> {
-  const span = OTelTracer().startSpan(
-    "SourceItemsDataGetLastForSource",
-    context,
-  );
   let sourceItem: SourceItem = null;
   const sourceItemRaw = await DbUtilsQuerySQL(
-    span,
+    context,
     "SELECT * FROM sources_items WHERE sourceId = ? ORDER BY datePublished DESC LIMIT 1",
     [sourceId],
   );
   if (sourceItemRaw.length > 0) {
     sourceItem = SourceItem.fromRaw(sourceItemRaw[0]);
   }
-  span.end();
   return sourceItem;
 }
 

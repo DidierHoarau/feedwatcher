@@ -2,7 +2,10 @@ import { Span } from "@opentelemetry/sdk-trace";
 import { Config, ConfigGet } from "../Config";
 import { TimeoutWait } from "@devopsplaybook.io/common-utils";
 import { RulesDataListAll } from "../rules/RulesData";
-import { ProcessorsFetchSourceItems } from "../procesors/Processors";
+import {
+  ProcessorsFetchFailuresSummary,
+  ProcessorsFetchSourceItems,
+} from "../procesors/Processors";
 import { ProcessorsPoolGet } from "../procesors/ProcessorsPool";
 import {
   SourcesDataGetGlobalItemCounts,
@@ -27,10 +30,12 @@ const ORPHAN_CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 let config: Config = ConfigGet();
 let lastRulesExecution = 0;
 let lastOrphanCleanup = 0; // first cycle runs it
+const queuedSourceIds = new Set<string>();
 
 export function SourcesSchedulerResetForTests(): void {
   lastRulesExecution = 0;
   lastOrphanCleanup = 0;
+  queuedSourceIds.clear();
 }
 
 export async function SourcesSchedulerInit(context: Span, configIn: Config) {
@@ -116,8 +121,10 @@ export async function SourcesSchedulerRunCycle(span0: Span): Promise<void> {
     logger.warn("Newsletter source auto-repair failed", span0);
   }
 
+  const fetchOutcomes = [];
   for (const source of await SourcesDataListAll(span0)) {
     if (
+      !queuedSourceIds.has(source.id) &&
       SourceIsDueForFetch(
         source.info,
         config.SOURCE_FETCH_FREQUENCY,
@@ -125,21 +132,41 @@ export async function SourcesSchedulerRunCycle(span0: Span): Promise<void> {
         config.SOURCE_BACKOFF_MAX,
       )
     ) {
-      ProcessorsPoolGet().add(async (signal) => {
-        const span = OTelTracer().startSpan("FetchSourceItems");
-        try {
-          await ProcessorsFetchSourceItems(span, source, signal);
-        } catch (err) {
-          logger.error(
-            `FetchSourceItems failed for source ${source.id}`,
-            err,
-            span,
-          );
-        } finally {
-          span.end();
-        }
-      });
+      queuedSourceIds.add(source.id);
+      fetchOutcomes.push(
+        ProcessorsPoolGet().add(async (signal) => {
+          const span = OTelTracer().startSpan("FetchSourceItems");
+          try {
+            return await ProcessorsFetchSourceItems(span, source, signal, {
+              suppressFailureLog: true,
+            });
+          } catch (err) {
+            logger.error(
+              `FetchSourceItems failed for source ${source.id}`,
+              err,
+              span,
+            );
+            return undefined;
+          } finally {
+            span.end();
+            queuedSourceIds.delete(source.id);
+          }
+        }),
+      );
     }
+  }
+  if (fetchOutcomes.length > 0) {
+    Promise.allSettled(fetchOutcomes)
+      .then((results) => {
+        const outcomes = results
+          .filter((result) => result.status === "fulfilled")
+          .map((result: any) => result.value);
+        const summary = ProcessorsFetchFailuresSummary(outcomes);
+        if (summary) {
+          logger.warn(summary);
+        }
+      })
+      .catch(() => {});
   }
 
   if (now - lastRulesExecution > config.SOURCE_FETCH_FREQUENCY) {

@@ -91,5 +91,6 @@ fetchLatest: async (source, lastSourceItemSaved, context) => {
 - `ETag`/`Last-Modified` are persisted per source and sent back as `If-None-Match`/`If-Modified-Since` on the next cycle.
 - On `304 Not Modified` it throws a `FeedNotModifiedError` (`err.name === "FeedNotModifiedError"`); the scheduler treats it as a successful fetch with no new items, without parsing the body.
 - The scheduler passes an `AbortSignal` through the context, so a timeout cancels the HTTP request.
+- `context.signal` is exposed for processors that issue their own HTTP calls: pass it into their request config (for example `signal: context?.signal` in axios) so a pool timeout aborts in-flight requests.
 
 The extra argument is optional: processors that only need the older `test(source)` / `fetchLatest(source, last)` signatures keep working unchanged. `processors-system/700-PodcastProcessor.js` and `processors-system/800-RssProcessor.js` are reference implementations; the helper module is `processors-system/lib/feed-cache.js`.

@@ -16,6 +16,9 @@ import { Source } from "../../model/Source";
 import { OTelLogger, OTelSetTracer, OTelTracer } from "../../OTelContext";
 import { ProcessorsFetchSourceItems, ProcessorsInit } from "../Processors";
 import { ProcessorsFetchFailureLogMessage } from "../Processors";
+import { ProcessorsFetchFailuresSummary } from "../Processors";
+
+const ssrfHttp = require("../../../processors-system/lib/ssrf-http.js");
 
 const SQL_DIR = path.join(__dirname, "..", "..", "..", "sql");
 const PROCESSORS_SYSTEM_DIR = path.join(__dirname, "..", "..", "..", "processors-system");
@@ -82,6 +85,7 @@ let processorsUserDir: string;
 let server: http.Server;
 let baseUrl: string;
 let requests: RequestRecord[];
+let connectionCount: number;
 let handler: (req: http.IncomingMessage, res: http.ServerResponse) => void;
 let span: Span;
 
@@ -104,7 +108,8 @@ module.exports = {
     if (
       url.includes("/same-url") ||
       url.includes("/same-timestamp") ||
-      url.includes("/bad-date")
+      url.includes("/bad-date") ||
+      url.includes("/fallthrough")
     ) {
       return { name: "Fixture Source", icon: "gear" };
     }
@@ -112,6 +117,9 @@ module.exports = {
   },
   fetchLatest: async (source, lastSourceItemSaved) => {
     const url = source.info.url;
+    if (url.includes("/fallthrough")) {
+      throw new Error("first matching processor failed");
+    }
     if (url.includes("/same-url")) {
       return [
         { url, title: "Same A", content: "", datePublished: new Date("2025-01-01T00:00:00Z"), info: { itemId: "a" } },
@@ -141,12 +149,86 @@ module.exports = {
 };
 `;
 
+const FALLTHROUGH_FALLBACK_PROCESSOR = `
+module.exports = {
+  getInfo: () => ({
+    title: "Fallthrough Fallback",
+    description: "Test fixture",
+    icon: "gear",
+  }),
+  test: async (source) => {
+    const url = (source.info && source.info.url) || "";
+    if (url.includes("/fallthrough")) {
+      return { name: "Fallback Source", icon: "gear" };
+    }
+    return null;
+  },
+  fetchLatest: async (source) => {
+    globalThis.__fallthroughFallbackCalls =
+      (globalThis.__fallthroughFallbackCalls || 0) + 1;
+    return [
+      {
+        url: source.info.url + "/item",
+        title: "Fallback Item",
+        content: "",
+        datePublished: new Date("2025-04-01T00:00:00Z"),
+      },
+    ];
+  },
+};
+`;
+
+const STATUS_FIXTURE_PROCESSOR = `
+const http = require("http");
+module.exports = {
+  getInfo: () => ({
+    title: "Status Fixture",
+    description: "Test fixture",
+    icon: "gear",
+  }),
+  test: async (source) => {
+    const url = (source.info && source.info.url) || "";
+    if (url.includes("/status-503")) {
+      return { name: "Status Source", icon: "gear" };
+    }
+    return null;
+  },
+  fetchLatest: async (source) => {
+    return await new Promise((resolve, reject) => {
+      const req = http.get(source.info.url, (res) => {
+        res.resume();
+        res.on("end", () => {
+          const err = new Error(
+            "Request failed with status code " + res.statusCode
+          );
+          err.response = {
+            status: res.statusCode,
+            headers: res.headers,
+            data: "",
+          };
+          reject(err);
+        });
+      });
+      req.on("error", reject);
+    });
+  },
+};
+`;
+
 beforeAll(async () => {
   processorsUserDir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-fetch-user-"));
   // The fixture must exist before ProcessorsInit scans the user directory.
   fs.writeFileSync(
     path.join(processorsUserDir, "001-SameUrlFixture.js"),
     FIXTURE_PROCESSOR,
+  );
+  fs.writeFileSync(
+    path.join(processorsUserDir, "002-FallthroughFallback.js"),
+    FALLTHROUGH_FALLBACK_PROCESSOR,
+  );
+  fs.writeFileSync(
+    path.join(processorsUserDir, "003-StatusFixture.js"),
+    STATUS_FIXTURE_PROCESSOR,
   );
   const config = new Config();
   config.PROCESSORS_USER = processorsUserDir;
@@ -169,10 +251,14 @@ beforeEach(async () => {
   await DbUtilsInit(span, config, SQL_DIR);
 
   requests = [];
+  connectionCount = 0;
   handler = (_req, res) => send(res, 404, {});
   server = http.createServer((req, res) => {
     requests.push({ url: String(req.url), headers: req.headers });
     handler(req, res);
+  });
+  server.on("connection", () => {
+    connectionCount++;
   });
   await new Promise<void>((resolve) =>
     server.listen(0, "127.0.0.1", resolve),
@@ -183,6 +269,10 @@ beforeEach(async () => {
 
 afterEach(async () => {
   if (server) {
+    ssrfHttp.closeAgents();
+    if (typeof (server as any).closeAllConnections === "function") {
+      (server as any).closeAllConnections();
+    }
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   const db = DbUtilsGetDatabase();
@@ -467,5 +557,145 @@ describe("ProcessorsFetchFailureLogMessage (L6)", () => {
     expect(ProcessorsFetchFailureLogMessage(source, null)).toBe(
       "No processor found for src-1 (Source One)",
     );
+  });
+});
+
+describe("ProcessorsFetchSourceItems keep-alive and outcomes", () => {
+  test("reuses one TCP connection across two fetch cycles", async () => {
+    handler = (_req, res) => {
+      send(res, 200, { "Content-Type": "application/rss+xml" }, RSS_XML);
+    };
+    const source = await createSource("src-keepalive", `${baseUrl}/feed.xml`);
+
+    await ProcessorsFetchSourceItems(span, source);
+    await ProcessorsFetchSourceItems(span, await reloadSource("src-keepalive"));
+
+    expect(requests).toHaveLength(2);
+    expect(connectionCount).toBe(1);
+  });
+
+  test("does not fall through to later processors when the first match fails", async () => {
+    (globalThis as any).__fallthroughFallbackCalls = 0;
+    const source = await createSource(
+      "src-fallthrough",
+      `${baseUrl}/fallthrough`,
+    );
+
+    const outcome = await ProcessorsFetchSourceItems(span, source);
+
+    expect(await countItems("src-fallthrough")).toBe(0);
+    expect((globalThis as any).__fallthroughFallbackCalls || 0).toBe(0);
+    expect(outcome).toMatchObject({
+      sourceId: "src-fallthrough",
+      processed: false,
+      errorClass: "unknown",
+      circuitOpen: false,
+    });
+    const info = (await reloadSource("src-fallthrough")).info;
+    expect(info.fetchErrorCount).toBe(1);
+  });
+
+  test("returns a rateLimited outcome for a 503 response and records it", async () => {
+    handler = (_req, res) => {
+      send(res, 503, { "Retry-After": "60" }, "");
+    };
+    const source = await createSource("src-503", `${baseUrl}/status-503`);
+
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      source,
+      undefined,
+      { suppressFailureLog: true },
+    );
+
+    expect(outcome).toMatchObject({
+      sourceId: "src-503",
+      processed: false,
+      errorClass: "rateLimited",
+      status: 503,
+      circuitOpen: false,
+    });
+    const info = (await reloadSource("src-503")).info;
+    expect(info.fetchErrorCount).toBe(1);
+    expect(info.lastFetchErrorClass).toBe("rateLimited");
+    expect(info.lastFetchErrorStatus).toBe(503);
+    expect(info.retryAfterUntil).toBeTruthy();
+    expect(new Date(info.retryAfterUntil).getTime()).toBeGreaterThan(
+      Date.now(),
+    );
+  });
+});
+
+describe("ProcessorsFetchFailuresSummary", () => {
+  test("returns null when nothing failed", () => {
+    expect(ProcessorsFetchFailuresSummary([])).toBeNull();
+    expect(
+      ProcessorsFetchFailuresSummary([
+        {
+          sourceId: "a",
+          processed: true,
+          errorClass: null,
+          status: null,
+          circuitOpen: false,
+        },
+        {
+          sourceId: "b",
+          processed: false,
+          skipped: true,
+          errorClass: null,
+          status: null,
+          circuitOpen: false,
+        },
+      ]),
+    ).toBeNull();
+  });
+
+  test("groups failures by error class and status", () => {
+    expect(
+      ProcessorsFetchFailuresSummary([
+        {
+          sourceId: "a",
+          processed: false,
+          errorClass: "rateLimited",
+          status: 503,
+          circuitOpen: false,
+        },
+        {
+          sourceId: "b",
+          processed: false,
+          errorClass: "rateLimited",
+          status: 503,
+          circuitOpen: false,
+        },
+        {
+          sourceId: "c",
+          processed: false,
+          errorClass: "transient",
+          status: null,
+          circuitOpen: false,
+        },
+      ]),
+    ).toBe("Source fetch cycle summary: 3 failed (rateLimited 503: 2, transient: 1)");
+  });
+
+  test("labels circuit-open and no-processor outcomes", () => {
+    expect(
+      ProcessorsFetchFailuresSummary([
+        {
+          sourceId: "a",
+          processed: false,
+          errorClass: "circuitOpen",
+          status: null,
+          circuitOpen: true,
+        },
+        {
+          sourceId: "b",
+          processed: false,
+          errorClass: "noProcessor",
+          status: null,
+          circuitOpen: false,
+        },
+      ]),
+    ).toBe("Source fetch cycle summary: 2 failed (circuit open: 1, no processor: 1)");
   });
 });
