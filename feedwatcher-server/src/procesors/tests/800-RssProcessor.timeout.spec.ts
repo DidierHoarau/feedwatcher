@@ -36,6 +36,7 @@ describe("RSS processor request timeout (M4)", () => {
         expect(elapsed).toBeGreaterThanOrEqual(9000);
         expect(elapsed).toBeLessThan(20000);
       } finally {
+        ssrfHttp.closeAgents();
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }

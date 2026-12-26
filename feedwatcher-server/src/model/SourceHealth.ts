@@ -95,6 +95,7 @@ export function SourceIsDueForFetch(
   baseFrequencyMs: number,
   now: number,
   maxBackoffMs: number,
+  random: () => number = Math.random,
 ): boolean {
   const data = info || {};
   if (data.autoDisabled) {
@@ -124,5 +125,9 @@ export function SourceIsDueForFetch(
     return true;
   }
   const backoffMs = SourceBackoffMs(errorCount, frequency, maxBackoffMs);
-  return now - referenceDate.getTime() > Math.max(frequency, backoffMs);
+  const jitteredBackoffMs = Math.min(
+    backoffMs * (0.8 + 0.4 * random()),
+    maxBackoffMs,
+  );
+  return now - referenceDate.getTime() > Math.max(frequency, jitteredBackoffMs);
 }

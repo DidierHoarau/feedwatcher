@@ -1,6 +1,5 @@
 import { Span } from "@opentelemetry/sdk-trace";
 import { DbUtilsExecSQL, DbUtilsQuerySQL } from "@devopsplaybook.io/common-utils";
-import { OTelTracer } from "../OTelContext";
 
 export interface SourceFetchState {
   url: string;
@@ -12,9 +11,8 @@ export async function SourcesFetchStateDataGet(
   context: Span,
   sourceId: string,
 ): Promise<SourceFetchState | null> {
-  const span = OTelTracer().startSpan("SourcesFetchStateDataGet", context);
   const rowsRaw = await DbUtilsQuerySQL(
-    span,
+    context,
     "SELECT url, etag, lastModified FROM sources_fetch_state WHERE sourceId = ?",
     [sourceId],
   );
@@ -26,7 +24,6 @@ export async function SourcesFetchStateDataGet(
       lastModified: rowsRaw[0].lastModified ?? null,
     };
   }
-  span.end();
   return state;
 }
 
@@ -35,9 +32,8 @@ export async function SourcesFetchStateDataSave(
   sourceId: string,
   state: SourceFetchState,
 ): Promise<void> {
-  const span = OTelTracer().startSpan("SourcesFetchStateDataSave", context);
   await DbUtilsExecSQL(
-    span,
+    context,
     "INSERT INTO sources_fetch_state (sourceId, url, etag, lastModified, dateUpdated) " +
       "VALUES (?, ?, ?, ?, ?) " +
       "ON CONFLICT(sourceId) DO UPDATE SET " +
@@ -47,18 +43,15 @@ export async function SourcesFetchStateDataSave(
       "  dateUpdated = excluded.dateUpdated",
     [sourceId, state.url, state.etag, state.lastModified, new Date().toISOString()],
   );
-  span.end();
 }
 
 export async function SourcesFetchStateDataDelete(
   context: Span,
   sourceId: string,
 ): Promise<void> {
-  const span = OTelTracer().startSpan("SourcesFetchStateDataDelete", context);
   await DbUtilsExecSQL(
-    span,
+    context,
     "DELETE FROM sources_fetch_state WHERE sourceId = ?",
     [sourceId],
   );
-  span.end();
 }

@@ -154,6 +154,15 @@ describe("feed-cache createFeedFetchContext", () => {
     expect(options.signal).toBe(controller.signal);
   });
 
+  test("exposes the provided abort signal on the context", () => {
+    const controller = new AbortController();
+
+    expect(createFeedFetchContext({ signal: controller.signal }).signal).toBe(
+      controller.signal
+    );
+    expect(createFeedFetchContext().signal).toBeUndefined();
+  });
+
   test("returns validators from a 200 and clears a vanished ETag", async () => {
     jest
       .mocked(axios.get)

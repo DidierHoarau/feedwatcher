@@ -16,6 +16,10 @@ jest.mock("dns", () => ({
 
 const publicLookup = [{ address: "93.184.216.34", family: 4 }] as any;
 
+afterAll(() => {
+  ssrfHttp.closeAgents();
+});
+
 function okResponse(data = "ok", contentType = "text/plain") {
   return {
     status: 200,
@@ -342,6 +346,61 @@ describe("ssrf-http fetchText", () => {
     const options = jest.mocked(axios.get).mock.calls[0][1] as any;
     expect(options.httpAgent).toBeInstanceOf(http.Agent);
     expect(options.httpsAgent).toBeUndefined();
+  });
+});
+
+describe("ssrf-http keep-alive agent cache", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    ssrfHttp.configure({ allowPrivateNetwork: false });
+    jest.mocked(dns.promises.lookup).mockResolvedValue(publicLookup);
+    ssrfHttp.closeAgents();
+  });
+
+  afterAll(() => {
+    ssrfHttp.closeAgents();
+  });
+
+  test("reuses the same keep-alive agent for the same pinned address", async () => {
+    jest.mocked(axios.get).mockResolvedValue(okResponse());
+
+    await ssrfHttp.fetchText("https://example.com/one");
+    await ssrfHttp.fetchText("https://example.com/two");
+
+    const first = jest.mocked(axios.get).mock.calls[0][1] as any;
+    const second = jest.mocked(axios.get).mock.calls[1][1] as any;
+    expect(first.httpsAgent).toBe(second.httpsAgent);
+    expect(first.httpsAgent).toBeInstanceOf(https.Agent);
+    expect(first.httpsAgent.keepAlive).toBe(true);
+  });
+
+  test("uses a different agent when the validated address changes", async () => {
+    jest.mocked(axios.get).mockResolvedValue(okResponse());
+    await ssrfHttp.fetchText("https://example.com/feed");
+    const first = jest.mocked(axios.get).mock.calls[0][1] as any;
+
+    jest
+      .mocked(dns.promises.lookup)
+      .mockResolvedValue([{ address: "93.184.216.35", family: 4 }] as any);
+    await ssrfHttp.fetchText("https://example.com/feed");
+    const second = jest.mocked(axios.get).mock.calls[1][1] as any;
+
+    expect(second.httpsAgent).not.toBe(first.httpsAgent);
+    expect(second.httpsAgent).toBeInstanceOf(https.Agent);
+  });
+
+  test("closeAgents destroys and clears the cached agents", async () => {
+    jest.mocked(axios.get).mockResolvedValue(okResponse());
+    await ssrfHttp.fetchText("https://example.com/feed");
+    const agent = jest.mocked(axios.get).mock.calls[0][1].httpsAgent;
+    const destroySpy = jest.spyOn(agent, "destroy");
+
+    ssrfHttp.closeAgents();
+
+    expect(destroySpy).toHaveBeenCalledTimes(1);
+    await ssrfHttp.fetchText("https://example.com/feed");
+    const nextAgent = jest.mocked(axios.get).mock.calls[1][1].httpsAgent;
+    expect(nextAgent).not.toBe(agent);
   });
 });
 

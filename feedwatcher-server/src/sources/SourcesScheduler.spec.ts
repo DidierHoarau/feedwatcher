@@ -10,6 +10,7 @@ import { RulesDataListAll } from "../rules/RulesData";
 import { RulesExecutionExecuteUserRules } from "../rules/RulesExecution";
 import { SourceItemsDataCleanupOrphans } from "./SourceItemsData";
 import { ProcessorsFetchSourceItems } from "../procesors/Processors";
+import { ProcessorsFetchFailuresSummary } from "../procesors/Processors";
 import { ProcessorsPoolResetForTests } from "../procesors/ProcessorsPool";
 import { NewsletterAutoRepair } from "./NewsletterProvider";
 
@@ -17,23 +18,31 @@ jest.mock("./NewsletterProvider", () => ({
   NewsletterAutoRepair: jest.fn(),
 }));
 
-const mockPoolTasks: Array<() => Promise<any>> = [];
+interface MockPoolTask {
+  task: () => Promise<any>;
+  resolve: (value: any) => void;
+}
 
-jest.mock("../OTelContext", () => ({
-  OTelLogger: () => ({
-    createModuleLogger: () => ({
-      info: jest.fn(),
-      warn: jest.fn(),
-      error: jest.fn(),
+const mockPoolTasks: MockPoolTask[] = [];
+
+jest.mock("../OTelContext", () => {
+  const logger = {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+  };
+  return {
+    OTelLogger: () => ({
+      createModuleLogger: () => logger,
     }),
-  }),
-  OTelTracer: () => ({
-    startSpan: () => ({ end: jest.fn() }),
-  }),
-  OTelMeter: () => ({
-    createObservableGauge: jest.fn(),
-  }),
-}));
+    OTelTracer: () => ({
+      startSpan: () => ({ end: jest.fn() }),
+    }),
+    OTelMeter: () => ({
+      createObservableGauge: jest.fn(),
+    }),
+  };
+});
 
 jest.mock("./SourcesData", () => ({
   SourcesDataListAll: jest.fn(),
@@ -60,6 +69,7 @@ jest.mock("./SourceItemsData", () => ({
 
 jest.mock("../procesors/Processors", () => ({
   ProcessorsFetchSourceItems: jest.fn(),
+  ProcessorsFetchFailuresSummary: jest.fn(),
 }));
 
 jest.mock("../notifications/Notifications", () => ({
@@ -67,23 +77,32 @@ jest.mock("../notifications/Notifications", () => ({
 }));
 
 import { NotificationsCheckNewItems } from "../notifications/Notifications";
+import { OTelLogger } from "../OTelContext";
 
 jest.mock("../utils-std-ts/PromisePool", () => ({
   PromisePool: jest.fn().mockImplementation(() => ({
     add: jest.fn((task: () => Promise<any>) => {
-      mockPoolTasks.push(task);
-      return Promise.resolve();
+      let resolveTask: (value: any) => void;
+      const promise = new Promise((resolve) => {
+        resolveTask = resolve;
+      });
+      mockPoolTasks.push({ task, resolve: resolveTask });
+      return promise;
     }),
     getQueueLength: jest.fn(() => 0),
     getInFlightCount: jest.fn(() => 0),
   })),
 }));
 
+const loggerWarn = jest.mocked(
+  OTelLogger().createModuleLogger("SchedulerTest").warn,
+);
+
 async function runQueuedTasks(): Promise<void> {
   const tasks = [...mockPoolTasks];
   mockPoolTasks.length = 0;
   for (const task of tasks) {
-    await task();
+    task.resolve(await task.task());
   }
 }
 
@@ -100,6 +119,8 @@ describe("SourcesSchedulerCycle", () => {
     jest.mocked(RulesExecutionExecuteUserRules).mockResolvedValue(undefined);
     jest.mocked(NotificationsCheckNewItems).mockResolvedValue(undefined);
     jest.mocked(NewsletterAutoRepair).mockResolvedValue(undefined);
+    jest.mocked(ProcessorsFetchSourceItems).mockResolvedValue(undefined);
+    jest.mocked(ProcessorsFetchFailuresSummary).mockReturnValue(undefined);
   });
 
   test("swallows a failing cycle so the loop can keep iterating (H3)", async () => {
@@ -212,5 +233,66 @@ describe("SourcesSchedulerCycle", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test("does not enqueue a source that is still queued from a previous cycle", async () => {
+    const source = { id: "source-1", info: {} };
+    jest.mocked(SourcesDataListAll).mockResolvedValue([source] as any);
+
+    await SourcesSchedulerCycle();
+    const pendingAfterFirst = mockPoolTasks.length;
+    expect(pendingAfterFirst).toBeGreaterThanOrEqual(1);
+    expect(ProcessorsFetchSourceItems).not.toHaveBeenCalled();
+
+    await SourcesSchedulerCycle();
+    expect(mockPoolTasks.length).toBe(pendingAfterFirst);
+    expect(ProcessorsFetchSourceItems).not.toHaveBeenCalled();
+
+    await runQueuedTasks();
+    expect(ProcessorsFetchSourceItems).toHaveBeenCalledTimes(1);
+
+    await SourcesSchedulerCycle();
+    expect(mockPoolTasks.length).toBe(1);
+    await runQueuedTasks();
+    expect(ProcessorsFetchSourceItems).toHaveBeenCalledTimes(2);
+  });
+
+  test("logs one aggregated WARN per cycle for failed fetches", async () => {
+    const source = { id: "source-1", info: {} };
+    jest.mocked(SourcesDataListAll).mockResolvedValue([source] as any);
+    jest.mocked(ProcessorsFetchSourceItems).mockResolvedValue({
+      sourceId: "source-1",
+      processed: false,
+      errorClass: "rateLimited",
+      status: 503,
+      circuitOpen: false,
+    });
+    jest
+      .mocked(ProcessorsFetchFailuresSummary)
+      .mockReturnValue("Source fetch cycle summary: 1 failed (rateLimited 503: 1)");
+
+    await SourcesSchedulerCycle();
+    await runQueuedTasks();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(ProcessorsFetchSourceItems).toHaveBeenCalledWith(
+      expect.anything(),
+      source,
+      undefined,
+      { suppressFailureLog: true }
+    );
+    expect(ProcessorsFetchFailuresSummary).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceId: "source-1",
+          errorClass: "rateLimited",
+          status: 503,
+        }),
+      ])
+    );
+    expect(loggerWarn).toHaveBeenCalledTimes(1);
+    expect(loggerWarn).toHaveBeenCalledWith(
+      "Source fetch cycle summary: 1 failed (rateLimited 503: 1)"
+    );
   });
 });

@@ -1,5 +1,6 @@
 import axios, { AxiosResponse } from "axios";
 import { Source } from "../../model/Source";
+import { SourceFetchErrorClassify } from "../../model/SourceFetchError";
 import processor from "../../../processors-system/502-YoutubeChannelProcessor";
 
 const CHANNEL_ID = "UCRAOycPjsSgcEyQcuJD_ENA";
@@ -82,6 +83,7 @@ function mockNetworkBlocked(): jest.SpyInstance {
 afterEach(() => {
   jest.restoreAllMocks();
   processor.resetShortsCache();
+  processor.resetFeedCircuitForTests();
 });
 
 function newSource(url: string): Source {
@@ -664,6 +666,231 @@ describe("YouTube processor: fetchLatest feed URL fallback", () => {
     await expect(processor.fetchLatest(newYouTubeSource(), null)).rejects.toThrow(
       `YouTube feed not reachable for channel ${CHANNEL_ID}`
     );
+  });
+});
+
+describe("YouTube processor: bounded retries and circuit breaker", () => {
+  function storedSource(): Source {
+    const source = newSource("https://www.youtube.com/@riskreversalmedia");
+    source.info.channelId = CHANNEL_ID;
+    return source;
+  }
+
+  test("persistent 503 performs at most two feed requests per fetch cycle", async () => {
+    jest.spyOn(Math, "random").mockReturnValue(0);
+    let feedCalls = 0;
+    jest
+      .spyOn(axios, "get")
+      .mockImplementation(async (url: string): Promise<AxiosResponse> => {
+        if (url.startsWith("https://www.youtube.com/feeds/videos.xml")) {
+          feedCalls++;
+          throw httpError(503);
+        }
+        throw new Error(`Unexpected url ${url}`);
+      });
+
+    await expect(processor.fetchLatest(storedSource(), null)).rejects.toThrow(
+      `YouTube feed not reachable for channel ${CHANNEL_ID}`
+    );
+
+    expect(feedCalls).toBe(2);
+  });
+
+  test("503 with Retry-After is not retried in-process and keeps the retry delay", async () => {
+    let feedCalls = 0;
+    jest
+      .spyOn(axios, "get")
+      .mockImplementation(async (url: string): Promise<AxiosResponse> => {
+        if (url.startsWith("https://www.youtube.com/feeds/videos.xml")) {
+          feedCalls++;
+          throw Object.assign(httpError(503), {
+            response: { status: 503, headers: { "retry-after": "120" }, data: "" },
+          });
+        }
+        throw new Error(`Unexpected url ${url}`);
+      });
+
+    const error = await processor.fetchLatest(storedSource(), null).catch((e) => e);
+
+    expect(feedCalls).toBe(1);
+    expect(error.message).toContain(
+      `YouTube feed not reachable for channel ${CHANNEL_ID}`
+    );
+    expect(SourceFetchErrorClassify(error)).toEqual({
+      status: 503,
+      errorClass: "rateLimited",
+      retryAfterSeconds: 120,
+    });
+  });
+
+  test("opens the circuit after three consecutive failures and skips requests", async () => {
+    jest.spyOn(Math, "random").mockReturnValue(0);
+    let feedCalls = 0;
+    jest
+      .spyOn(axios, "get")
+      .mockImplementation(async (url: string): Promise<AxiosResponse> => {
+        if (url.startsWith("https://www.youtube.com/feeds/videos.xml")) {
+          feedCalls++;
+        }
+        throw httpError(503);
+      });
+    const source = storedSource();
+
+    for (let cycle = 0; cycle < 3; cycle++) {
+      await expect(processor.fetchLatest(source, null)).rejects.toThrow(
+        `YouTube feed not reachable for channel ${CHANNEL_ID}`
+      );
+    }
+    expect(feedCalls).toBe(6);
+
+    const error = await processor.fetchLatest(source, null).catch((e) => e);
+    expect(error.name).toBe("FeedCircuitOpenError");
+    expect(error.circuitOpen).toBe(true);
+    expect(feedCalls).toBe(6);
+  });
+
+  test("allows attempts once the circuit cooldown elapsed and success resets failures", async () => {
+    const realNow = Date.now();
+    let now = realNow;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+    jest.spyOn(Math, "random").mockReturnValue(0);
+
+    let feedFails = true;
+    let feedCalls = 0;
+    jest
+      .spyOn(axios, "get")
+      .mockImplementation(async (url: string): Promise<AxiosResponse> => {
+        if (url.startsWith("https://www.youtube.com/feeds/videos.xml")) {
+          feedCalls++;
+          if (feedFails) {
+            throw httpError(503);
+          }
+          return reply(FEED_XML);
+        }
+        if (url.startsWith("https://www.youtube.com/shorts/")) {
+          return reply("", 302);
+        }
+        throw new Error(`Unexpected url ${url}`);
+      });
+    const source = storedSource();
+
+    for (let cycle = 0; cycle < 3; cycle++) {
+      await expect(processor.fetchLatest(source, null)).rejects.toThrow();
+    }
+    await expect(processor.fetchLatest(source, null)).rejects.toMatchObject({
+      circuitOpen: true,
+    });
+    expect(feedCalls).toBe(6);
+
+    now = realNow + 16 * 60 * 1000;
+    feedFails = false;
+    const items = await processor.fetchLatest(source, null);
+    expect(items).toHaveLength(1);
+    expect(feedCalls).toBe(7);
+
+    feedFails = true;
+    await expect(processor.fetchLatest(source, null)).rejects.toThrow(
+      `YouTube feed not reachable for channel ${CHANNEL_ID}`
+    );
+    expect(feedCalls).toBe(9);
+
+    feedFails = false;
+    await expect(processor.fetchLatest(source, null)).resolves.toHaveLength(1);
+  });
+});
+
+describe("YouTube processor: shorts probing concurrency and cancellation", () => {
+  function feedXmlWithVideos(count: number): string {
+    const entries = [];
+    for (let index = 0; index < count; index++) {
+      entries.push(`<entry>
+    <id>yt:video:vid${index}</id>
+    <title>Video ${index}</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=vid${index}"/>
+    <published>2026-09-01T10:00:00+00:00</published>
+    <media:thumbnail url="https://i.ytimg.com/vi/vid${index}/hqdefault.jpg" width="480" height="360"/>
+  </entry>`);
+    }
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <title>Many Videos</title>
+  <id>yt:channel:${CHANNEL_ID}</id>
+  <link rel="alternate" href="https://www.youtube.com/channel/${CHANNEL_ID}"/>
+  <link rel="self" href="${FEED_URL}"/>
+  ${entries.join("\n")}
+</feed>`;
+  }
+
+  test("probes multiple videos with at most four requests in flight and keeps order", async () => {
+    const feedXml = feedXmlWithVideos(8);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const probeCounts = new Map<string, number>();
+    jest
+      .spyOn(axios, "get")
+      .mockImplementation(async (url: string): Promise<AxiosResponse> => {
+        if (url.startsWith("https://www.youtube.com/feeds/videos.xml")) {
+          return reply(feedXml);
+        }
+        const match = /\/shorts\/(.+)$/.exec(url);
+        if (!match) {
+          throw new Error(`Unexpected url ${url}`);
+        }
+        const videoId = match[1];
+        probeCounts.set(videoId, (probeCounts.get(videoId) || 0) + 1);
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        inFlight--;
+        const index = Number(videoId.replace("vid", ""));
+        return reply("", index % 2 === 0 ? 200 : 302);
+      });
+    const source = newSource("https://www.youtube.com/@riskreversalmedia");
+    source.info.channelId = CHANNEL_ID;
+
+    const items = await processor.fetchLatest(source, null);
+
+    expect(items).toHaveLength(8);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(probeCounts.size).toBe(8);
+    for (const count of probeCounts.values()) {
+      expect(count).toBe(1);
+    }
+    items.forEach((item, index) => {
+      const expected = `Video ${index}${index % 2 === 0 ? " (#shorts)" : ""}`;
+      expect(item.title).toBe(expected);
+    });
+  });
+
+  test("forwards the abort signal to feed and shorts requests in fetchLatest", async () => {
+    const controller = new AbortController();
+    const spy = mockYouTubeResponses(CONSENT_PAGE_HTML, { isShort: true });
+    const source = newSource("https://www.youtube.com/@riskreversalmedia");
+    source.info.channelId = CHANNEL_ID;
+
+    await processor.fetchLatest(source, null, { signal: controller.signal });
+
+    expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    for (const call of spy.mock.calls) {
+      expect((call[1] as any)?.signal).toBe(controller.signal);
+    }
+  });
+
+  test("forwards the abort signal to page and feed requests in test", async () => {
+    const controller = new AbortController();
+    const spy = mockYouTubeResponses(SNIPPET_LEGACY_CHANNEL_ID);
+
+    const result = await processor.test(
+      newSource("https://www.youtube.com/@riskreversalmedia"),
+      { signal: controller.signal }
+    );
+
+    expect(result).not.toBeNull();
+    expect(spy.mock.calls.length).toBe(2);
+    for (const call of spy.mock.calls) {
+      expect((call[1] as any)?.signal).toBe(controller.signal);
+    }
   });
 });
 

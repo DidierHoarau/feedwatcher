@@ -142,6 +142,7 @@ function createFeedFetchContext(options = {}) {
     getFeed,
     isNotModified: (url) => notModifiedUrls.has(url),
     getUpdatedState: () => updatedState,
+    signal: signal || undefined,
   };
 }
 

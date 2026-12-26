@@ -28,10 +28,20 @@ function getFeedUrlTemplates() {
 }
 
 // YouTube's RSS feed endpoint intermittently fails with 5xx or network
-// errors; retrying the same request usually works. 4xx responses (dead
-// channel 404, rate-limit 429) are not retried: they do not recover within
-// milliseconds and retrying them only amplifies the request storm.
-const FETCH_RETRY_DELAYS_MS = [250, 500, 1000];
+// errors; one jittered retry lets short blips recover without amplifying a
+// persistent outage. 4xx responses and responses carrying Retry-After are not
+// retried in-process: they need longer cooldowns surfaced to the source
+// backoff.
+const MAX_FETCH_ATTEMPTS = 2;
+const FETCH_RETRY_BASE_DELAY_MS = 1000;
+const FETCH_RETRY_MAX_DELAY_MS = 4000;
+
+// Per-channel circuit breaker: after consecutive failed fetch cycles a channel
+// is skipped for a growing cooldown instead of being requested every cycle.
+const CIRCUIT_FAILURE_THRESHOLD = 3;
+const CIRCUIT_BASE_OPEN_MS = 15 * 60 * 1000;
+const CIRCUIT_MAX_OPEN_MS = 4 * 60 * 60 * 1000;
+const feedCircuit = new Map();
 
 // Supported URL forms: @handle, /channel/UC..., /user/..., /c/...
 const CHANNEL_URL_PATTERN =
@@ -43,6 +53,7 @@ const CHANNEL_URL_PATTERN =
 // transient failures are retried on the next cycle.
 const SHORTS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const SHORTS_CACHE_MAX_ENTRIES = 5000;
+const SHORTS_PROBE_CONCURRENCY = 4;
 const shortsCache = new Map();
 
 function getCachedShortsClassification(videoId) {
@@ -72,12 +83,70 @@ function resetShortsCache() {
   shortsCache.clear();
 }
 
-async function probeIsShort(videoId) {
+function resetFeedCircuitForTests() {
+  feedCircuit.clear();
+}
+
+function channelIdForSource(source) {
+  if (isValidChannelId(source.info.channelId)) {
+    return source.info.channelId;
+  }
+  return extractChannelIdFromUrl(source.info.url);
+}
+
+function circuitKey(source, channelId) {
+  return channelId || (source.info && source.info.url) || "unknown";
+}
+
+function checkCircuitOpen(key) {
+  const entry = feedCircuit.get(key);
+  if (entry && entry.openUntil && Date.now() < entry.openUntil) {
+    const error = new Error(
+      `YouTube feed circuit open for channel ${key} until ${new Date(
+        entry.openUntil
+      ).toISOString()}`
+    );
+    error.name = "FeedCircuitOpenError";
+    error.circuitOpen = true;
+    throw error;
+  }
+}
+
+function recordCircuitFailure(key) {
+  const now = Date.now();
+  const entry = feedCircuit.get(key) || { failures: 0, openUntil: 0 };
+  entry.failures += 1;
+  if (entry.failures >= CIRCUIT_FAILURE_THRESHOLD) {
+    const wasOpen = entry.openUntil && now < entry.openUntil;
+    entry.openUntil =
+      now +
+      Math.min(
+        CIRCUIT_BASE_OPEN_MS *
+          Math.pow(2, entry.failures - CIRCUIT_FAILURE_THRESHOLD),
+        CIRCUIT_MAX_OPEN_MS
+      );
+    if (!wasOpen) {
+      console.warn(
+        `YouTube processor: feed circuit opened for channel ${key} until ${new Date(
+          entry.openUntil
+        ).toISOString()} (${entry.failures} consecutive failures)`
+      );
+    }
+  }
+  feedCircuit.set(key, entry);
+}
+
+function recordCircuitSuccess(key) {
+  feedCircuit.delete(key);
+}
+
+async function probeIsShort(videoId, signal) {
   try {
     const response = await axios.get(`https://www.youtube.com/shorts/${videoId}`, {
       maxRedirects: 0,
       timeout: AXIOS_TIMEOUT_MS,
       validateStatus: () => true,
+      signal,
     });
     const status = response && response.status;
     if (status >= 200 && status < 300) {
@@ -90,6 +159,30 @@ async function probeIsShort(videoId) {
     // Network errors stay uncached so they are retried next cycle.
   }
   return { definitive: false, isShort: false };
+}
+
+async function probeShortsConcurrently(videoIds, signal) {
+  const results = new Map();
+  let nextIndex = 0;
+  async function worker() {
+    while (nextIndex < videoIds.length) {
+      const videoId = videoIds[nextIndex];
+      nextIndex += 1;
+      // eslint-disable-next-line no-await-in-loop
+      const probe = await probeIsShort(videoId, signal);
+      if (probe.definitive) {
+        cacheShortsClassification(videoId, probe.isShort);
+      }
+      results.set(videoId, probe.isShort);
+    }
+  }
+  const workers = [];
+  const workerCount = Math.min(SHORTS_PROBE_CONCURRENCY, videoIds.length);
+  for (let index = 0; index < workerCount; index++) {
+    workers.push(worker());
+  }
+  await Promise.all(workers);
+  return results;
 }
 
 // Extraction strategies against the channel page HTML, tried in order.
@@ -126,20 +219,42 @@ function isClientError(err) {
   return typeof status === "number" && status >= 400 && status < 500;
 }
 
+function hasRetryAfterHeader(err) {
+  const headers = err && err.response && err.response.headers;
+  if (!headers) {
+    return false;
+  }
+  const value =
+    typeof headers.get === "function"
+      ? headers.get("retry-after")
+      : headers["retry-after"] ?? headers["Retry-After"];
+  return value !== undefined && value !== null && value !== "";
+}
+
+function retryDelayMs(retryNumber) {
+  return (
+    Math.random() *
+    Math.min(
+      FETCH_RETRY_BASE_DELAY_MS * Math.pow(2, retryNumber - 1),
+      FETCH_RETRY_MAX_DELAY_MS
+    )
+  );
+}
+
 async function fetchWithRetry(url, config) {
   let lastError = null;
-  for (let attempt = 0; attempt <= FETCH_RETRY_DELAYS_MS.length; attempt++) {
+  for (let attempt = 0; attempt < MAX_FETCH_ATTEMPTS; attempt++) {
     if (attempt > 0) {
       // eslint-disable-next-line no-await-in-loop
       await new Promise((resolve) =>
-        setTimeout(resolve, FETCH_RETRY_DELAYS_MS[attempt - 1])
+        setTimeout(resolve, retryDelayMs(attempt))
       );
     }
     try {
       // eslint-disable-next-line no-await-in-loop
       return (await axios.get(url, config)).data;
     } catch (err) {
-      if (isClientError(err)) {
+      if (isClientError(err) || hasRetryAfterHeader(err)) {
         throw err;
       }
       lastError = err;
@@ -163,20 +278,20 @@ function extractChannelIdFromPage(pageRaw) {
   return null;
 }
 
-async function resolveChannelIdAndPage(source) {
-  if (isValidChannelId(source.info.channelId)) {
-    return { channelId: source.info.channelId, pageRaw: null };
+async function resolveChannelIdAndPage(source, signal) {
+  const knownChannelId = channelIdForSource(source);
+  if (knownChannelId) {
+    return { channelId: knownChannelId, pageRaw: null };
   }
-  const channelIdFromUrl = extractChannelIdFromUrl(source.info.url);
-  if (channelIdFromUrl) {
-    return { channelId: channelIdFromUrl, pageRaw: null };
-  }
-  const pageRaw = await fetchWithRetry(source.info.url, REQUEST_HEADERS);
+  const pageRaw = await fetchWithRetry(source.info.url, {
+    ...REQUEST_HEADERS,
+    signal,
+  });
   return { channelId: extractChannelIdFromPage(pageRaw), pageRaw };
 }
 
-async function resolveChannelId(source) {
-  return (await resolveChannelIdAndPage(source)).channelId;
+async function resolveChannelId(source, signal) {
+  return (await resolveChannelIdAndPage(source, signal)).channelId;
 }
 
 function decodeHtmlEntities(text) {
@@ -205,6 +320,7 @@ function extractChannelTitleFromPage(pageRaw) {
 // eslint-disable-next-line no-undef
 module.exports = {
   resetShortsCache,
+  resetFeedCircuitForTests,
   //
   getInfo: () => {
     return {
@@ -216,7 +332,8 @@ module.exports = {
     };
   },
 
-  test: async (source) => {
+  test: async (source, context) => {
+    const signal = context && context.signal;
     try {
       if (!CHANNEL_URL_PATTERN.test(source.info.url)) {
         return null;
@@ -226,7 +343,7 @@ module.exports = {
         // that YouTube rate-limits, and skip a feed fetch on every cycle.
         return { name: source.name, icon: "youtube", channelId: source.info.channelId };
       }
-      const { channelId, pageRaw } = await resolveChannelIdAndPage(source);
+      const { channelId, pageRaw } = await resolveChannelIdAndPage(source, signal);
       if (!channelId) {
         return null;
       }
@@ -234,7 +351,7 @@ module.exports = {
         const feed = parseFeed(
           await fetchWithRetry(
             `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`,
-            REQUEST_HEADERS
+            { ...REQUEST_HEADERS, signal }
           )
         );
         if (feed.title) {
@@ -247,7 +364,10 @@ module.exports = {
         // add with "no processor matching".
         let html = pageRaw;
         if (!html) {
-          html = await fetchWithRetry(source.info.url, REQUEST_HEADERS);
+          html = await fetchWithRetry(source.info.url, {
+            ...REQUEST_HEADERS,
+            signal,
+          });
         }
         const pageTitle = extractChannelTitleFromPage(html);
         if (pageTitle) {
@@ -269,11 +389,15 @@ module.exports = {
     return null;
   },
 
-  fetchLatest: async (source, lastSourceItemSaved) => {
+  fetchLatest: async (source, lastSourceItemSaved, context) => {
+    const signal = context && context.signal;
+    const initialKey = circuitKey(source, channelIdForSource(source));
+    checkCircuitOpen(initialKey);
     let channelId = null;
     try {
-      channelId = await resolveChannelId(source);
+      channelId = await resolveChannelId(source, signal);
     } catch (err) {
+      recordCircuitFailure(initialKey);
       throw new Error(
         `Could not resolve YouTube channel ID for ${source.info.url}: ${
           err && err.message ? err.message : err
@@ -282,9 +406,14 @@ module.exports = {
       );
     }
     if (!channelId) {
+      recordCircuitFailure(initialKey);
       throw new Error(
         `Could not resolve YouTube channel ID for ${source.info.url}`
       );
+    }
+    const channelKey = circuitKey(source, channelId);
+    if (channelKey !== initialKey) {
+      checkCircuitOpen(channelKey);
     }
     let feedRaw = null;
     let lastFeedError = null;
@@ -293,7 +422,7 @@ module.exports = {
         // eslint-disable-next-line no-await-in-loop
         feedRaw = await fetchWithRetry(
           template.replace("{channelId}", channelId),
-          REQUEST_HEADERS
+          { ...REQUEST_HEADERS, signal }
         );
         break;
       } catch (err) {
@@ -301,6 +430,7 @@ module.exports = {
       }
     }
     if (feedRaw === null) {
+      recordCircuitFailure(channelKey);
       throw new Error(
         `YouTube feed not reachable for channel ${channelId} (${
           lastFeedError && lastFeedError.message
@@ -310,10 +440,35 @@ module.exports = {
         { cause: lastFeedError }
       );
     }
+    recordCircuitSuccess(channelKey);
+    if (channelKey !== initialKey) {
+      recordCircuitSuccess(initialKey);
+    }
     const feed = parseFeed(feedRaw);
     const sourceItems = [];
     // Probe each video at most once per fetch cycle
     const shortsProbeCache = new Map();
+    const uniqueVideoIdsToProbe = [];
+    const seenVideoIds = new Set();
+    for (const item of feed.items) {
+      const videoId = item.id.split(":")[2];
+      if (seenVideoIds.has(videoId)) {
+        continue;
+      }
+      seenVideoIds.add(videoId);
+      if (getCachedShortsClassification(videoId) === undefined) {
+        uniqueVideoIdsToProbe.push(videoId);
+      }
+    }
+    if (uniqueVideoIdsToProbe.length > 0) {
+      const probed = await probeShortsConcurrently(
+        uniqueVideoIdsToProbe,
+        signal
+      );
+      for (const [videoId, isShort] of probed) {
+        shortsProbeCache.set(videoId, isShort);
+      }
+    }
     for (let item of feed.items) {
       const sourceItem = {};
       sourceItem.url = item.url;
@@ -328,16 +483,6 @@ module.exports = {
       let isShort = shortsProbeCache.get(videoId);
       if (isShort === undefined) {
         isShort = getCachedShortsClassification(videoId);
-      }
-      if (isShort === undefined) {
-        const probe = await probeIsShort(videoId);
-        // Cache the in-cycle outcome even when not definitive (so a duplicate
-        // video is not re-probed now) but persist only definitive results.
-        isShort = probe.isShort;
-        if (probe.definitive) {
-          cacheShortsClassification(videoId, isShort);
-        }
-        shortsProbeCache.set(videoId, isShort);
       }
       if (isShort) {
         sourceItem.title = `${sourceItem.title} (#shorts)`;
