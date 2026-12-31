@@ -338,6 +338,13 @@ Notes:
 | `OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_INTERVAL_SECONDS` | Metrics export interval in seconds          | `60`    |
 | `OPENTELEMETRY_COLLECTOR_AWS`                             | Enable AWS OTel collector                   | `false` |
 | `OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER`              | Authorization header for the OTel collector |         |
+| `DB_TELEMETRY_MODE`                                       | common-utils DB span policy (`parented`, `all`, `off`) | `parented` |
+| `DB_TELEMETRY_SLOW_THRESHOLD_MS`                          | Slow-query threshold for a backdated DB span in `parented` mode | `50` |
+
+Since `@devopsplaybook.io/common-utils` 2.25.0 SQL statements are traced per the
+`DB_TELEMETRY_MODE` policy instead of one root span per call: `parented` (the default) only
+emits a span for a slow or failing parentless query, so the collector sees far fewer
+single-query traces. Set `DB_TELEMETRY_MODE=all` to restore the previous behaviour.
 
 Gauges:
 

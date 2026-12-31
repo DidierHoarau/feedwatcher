@@ -123,8 +123,8 @@ describe("database migration", () => {
     expect(tables).toHaveLength(1);
   });
 
-  it("records db_version 17", async () => {
-    expect(await dbVersion()).toBe(17);
+  it("records db_version 18", async () => {
+    expect(await dbVersion()).toBe(18);
   });
 
   it("declares metadata.value as TEXT on a fresh database", async () => {
@@ -140,7 +140,7 @@ describe("database migration", () => {
     await expect(
       DbUtilsInit(undefined, config, SQL_DIR),
     ).resolves.toBeUndefined();
-    expect(await dbVersion()).toBe(17);
+    expect(await dbVersion()).toBe(18);
   });
 
   it("ships the library DDL verbatim in init-0016.sql", () => {
@@ -159,7 +159,7 @@ describe("LoginCodesBuildSettings", () => {
       enabled: false,
       ttlSeconds: 300,
       rotationSeconds: 30,
-      graceSeconds: 60,
+      graceSeconds: 30,
       pollIntervalMs: 2000,
       maxAttempts: 5,
       maxPending: 100,
@@ -181,7 +181,9 @@ describe("LoginCodesBuildSettings", () => {
     expect(settings.enabled).toBe(true);
     expect(settings.ttlSeconds).toBe(30);
     expect(settings.rotationSeconds).toBe(5);
-    expect(settings.graceSeconds).toBe(600);
+    // common-utils 2.20.0 clamps the grace to min(grace, rotationSeconds), so the
+    // 9999 -> 600 ceiling is cut further by the rotated minimum interval of 5.
+    expect(settings.graceSeconds).toBe(5);
   });
 });
 
@@ -302,7 +304,7 @@ describe("login-code routes", () => {
         available: true,
         codeLength: 8,
         rotationSeconds: 30,
-        graceSeconds: 60,
+        graceSeconds: 30,
         ttlSeconds: 300,
         pollIntervalMs: 2000,
         approveRequiresPassword: false,
