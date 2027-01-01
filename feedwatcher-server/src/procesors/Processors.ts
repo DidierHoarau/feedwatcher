@@ -325,7 +325,12 @@ export async function ProcessorsFetchSourceItems(
       signal,
       source.info,
     );
-    for (const processorsFile of processorsFiles) {
+    const baselineDate = SourceItemBaselineDate(source, lastSourceItemSaved);
+    const savedProcessor = SourceProcessorFile(source);
+    const candidateProcessors = savedProcessor
+      ? [savedProcessor]
+      : processorsFiles;
+    for (const processorsFile of candidateProcessors) {
       if (!processed) {
         let processorMatched = false;
         try {
@@ -358,9 +363,8 @@ export async function ProcessorsFetchSourceItems(
                   lastItemDate = itemDate;
                 }
                 if (
-                  !lastSourceItemSaved ||
-                  itemDate.getTime() >=
-                    lastSourceItemSaved.datePublished.getTime()
+                  !baselineDate ||
+                  itemDate.getTime() >= baselineDate.getTime()
                 ) {
                   newSourceItem.sourceId = source.id;
                   newSourceItem.status = SourceItemStatus.unread;
@@ -407,11 +411,31 @@ export async function ProcessorsFetchSourceItems(
             delete source.info.autoDisabledDate;
             delete source.info.autoDisabledReason;
             delete source.info.retryAfterUntil;
+            delete source.info.lastFetchError;
+            delete source.info.lastFetchErrorDate;
+            delete source.info.lastFetchErrorStatus;
+            delete source.info.lastFetchErrorClass;
+            source.info.itemsBaselineUrl = source.info.url;
             if (lastItemDate) {
               source.info.lastItemDate = lastItemDate;
             }
+            const nextBaseline =
+              baselineDate && lastItemDate
+                ? baselineDate.getTime() > lastItemDate.getTime()
+                  ? baselineDate
+                  : lastItemDate
+                : lastItemDate || baselineDate;
+            if (nextBaseline) {
+              source.info.itemsBaselineDate = nextBaseline;
+            }
             await SourcesDataUpdate(context, source);
             processed = true;
+          } else if (savedProcessor) {
+            const mismatchError = new Error(
+              `Processor ${processorsFile.name} did not match source ${source.id}`,
+            );
+            lastError = mismatchError;
+            lastErrorInfo = SourceFetchErrorClassify(mismatchError);
           }
         } catch (err) {
           if (err && err.name === "FeedNotModifiedError") {
@@ -465,6 +489,10 @@ export async function ProcessorsFetchSourceItems(
       delete source.info.autoDisabledDate;
       delete source.info.autoDisabledReason;
       delete source.info.retryAfterUntil;
+      delete source.info.lastFetchError;
+      delete source.info.lastFetchErrorDate;
+      delete source.info.lastFetchErrorStatus;
+      delete source.info.lastFetchErrorClass;
       await SourcesDataUpdate(context, source);
       processed = true;
     }
@@ -601,6 +629,43 @@ export function ProcessorsGetUserProcessorInfo(
 }
 
 // Private Functions
+
+// Resolves the stored processorPath to a loaded processor file. Falls back to
+// a basename match for sources migrated across processor directories.
+function SourceProcessorFile(source: Source): any | null {
+  const processorPath = source?.info?.processorPath;
+  if (!processorPath) {
+    return null;
+  }
+  const resolved = path.resolve(String(processorPath));
+  const exact = processorsFiles.find(
+    (file) => path.resolve(file.path) === resolved,
+  );
+  if (exact) {
+    return exact;
+  }
+  const base = path.basename(String(processorPath));
+  return processorsFiles.find((file) => path.basename(file.path) === base) || null;
+}
+
+// Item watermark for the current source URL. A URL edit resets the baseline so
+// items from the new URL are not filtered against the previous URL's items.
+function SourceItemBaselineDate(
+  source: Source,
+  lastSourceItemSaved: any,
+): Date | null {
+  const info = source.info || {};
+  const savedBaseline = lastSourceItemSaved
+    ? lastSourceItemSaved.datePublished
+    : null;
+  if (info.itemsBaselineUrl === info.url) {
+    return info.itemsBaselineDate ? new Date(info.itemsBaselineDate) : null;
+  }
+  if (info.itemsBaselineUrl === undefined || info.itemsBaselineUrl === null) {
+    return savedBaseline ? new Date(savedBaseline) : null;
+  }
+  return null;
+}
 
 // Loads a processor script. The files are CommonJS, but under ESM runtimes
 // (tsx) the dynamic import exposes them only through `default`; under the

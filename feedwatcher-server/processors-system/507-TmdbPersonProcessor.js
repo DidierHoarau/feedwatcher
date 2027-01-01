@@ -1,5 +1,35 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const axios = require("axios");
+const { loadJson } = require("./lib/feed-cache");
+
+const FETCH_OPTIONS = {
+  timeoutMs: 30000,
+  maxContentLength: 5 * 1024 * 1024,
+};
+
+const ALLOWED_HOSTS = new Set(["themoviedb.org", "www.themoviedb.org"]);
+
+function parseTmdbPersonUrl(raw) {
+  let url;
+  try {
+    url = new URL(String(raw));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return null;
+  }
+  if (url.username || url.password) {
+    return null;
+  }
+  if (!ALLOWED_HOSTS.has(url.hostname.toLowerCase())) {
+    return null;
+  }
+  const match = /^\/person\/(\d+)(?:-|\/|$)/.exec(url.pathname);
+  if (!match) {
+    return null;
+  }
+  return { personId: match[1] };
+}
 
 // eslint-disable-next-line no-undef
 module.exports = {
@@ -21,53 +51,69 @@ module.exports = {
     };
   },
 
-  test: async (source) => {
+  test: async (source, context) => {
     // eslint-disable-next-line no-undef
     const API_KEY = process.env.FEEDWATCHER_TMDB_API_KEY;
     if (!API_KEY) {
       return null;
     }
-    let urlMatch = /.*themoviedb.org\/person\/(\d+)-.*/.exec(source.info.url);
-    if (urlMatch) {
-      const personId = urlMatch[1];
-      const personInfo = (
-        await axios.get(`https://api.themoviedb.org/3/person/${personId}?api_key=${API_KEY}`, { timeout: 30000 })
-      ).data;
-      if (personInfo.name) {
-        return { name: personInfo.name, icon: "film" };
-      }
+    const parsed = parseTmdbPersonUrl(source.info.url);
+    if (!parsed) {
+      return null;
+    }
+    const personInfo = await loadJson(
+      `https://api.themoviedb.org/3/person/${parsed.personId}?api_key=${encodeURIComponent(API_KEY)}`,
+      context,
+      FETCH_OPTIONS,
+    );
+    if (personInfo && personInfo.name) {
+      return { name: personInfo.name, icon: "film" };
     }
     return null;
   },
 
-  fetchLatest: async (source, lastSourceItemSaved) => {
+  fetchLatest: async (source, lastSourceItemSaved, context) => {
     // eslint-disable-next-line no-undef
     const API_KEY = process.env.FEEDWATCHER_TMDB_API_KEY;
     if (!API_KEY) {
       return null;
     }
-    let urlMatch = /.*themoviedb.org\/person\/(\d+)-.*/.exec(source.info.url);
-    const personId = urlMatch[1];
-    const personCredit = (
-      await axios.get(`https://api.themoviedb.org/3/person/${personId}/movie_credits?api_key=${API_KEY}`, {
-        timeout: 30000,
-      })
-    ).data;
+    const parsed = parseTmdbPersonUrl(source.info.url);
+    if (!parsed) {
+      throw new Error(`Invalid TMDB URL: ${source.info.url}`);
+    }
+    const personId = parsed.personId;
+    const personCredit = await loadJson(
+      `https://api.themoviedb.org/3/person/${personId}/movie_credits?api_key=${encodeURIComponent(API_KEY)}`,
+      context,
+      FETCH_OPTIONS,
+    );
+
+    const castCredits = Array.isArray(personCredit?.cast)
+      ? personCredit.cast
+      : [];
+    const crewCredits = Array.isArray(personCredit?.crew)
+      ? personCredit.crew
+      : [];
 
     const sourceItems = [];
     const knownItems = { cast: [], crew: [] };
-    for (const cast of personCredit.cast) {
+    for (const cast of castCredits) {
       knownItems.cast.push(cast.id);
     }
-    for (const crew of personCredit.crew) {
+    for (const crew of crewCredits) {
       knownItems.crew.push(crew.id);
     }
+    const savedKnownItems = lastSourceItemSaved?.info?.knownItems;
+    const knownCast = Array.isArray(savedKnownItems?.cast)
+      ? savedKnownItems.cast
+      : [];
+    const knownCrew = Array.isArray(savedKnownItems?.crew)
+      ? savedKnownItems.crew
+      : [];
 
-    for (const cast of personCredit.cast) {
-      if (
-        !lastSourceItemSaved ||
-        (lastSourceItemSaved && lastSourceItemSaved.info.knownItems.cast.indexOf(cast.id) < 0)
-      ) {
+    for (const cast of castCredits) {
+      if (!lastSourceItemSaved || knownCast.indexOf(cast.id) < 0) {
         const sourceItem = {};
         sourceItem.url = source.info.url;
         sourceItem.title = `Actor: ${cast.title}`;
@@ -86,11 +132,8 @@ module.exports = {
       }
     }
 
-    for (const crew of personCredit.crew) {
-      if (
-        !lastSourceItemSaved ||
-        (lastSourceItemSaved && lastSourceItemSaved.info.knownItems.crew.indexOf(crew.id) < 0)
-      ) {
+    for (const crew of crewCredits) {
+      if (!lastSourceItemSaved || knownCrew.indexOf(crew.id) < 0) {
         const sourceItem = {};
         sourceItem.url = source.info.url;
         sourceItem.title = `${crew.job}: ${crew.title}`;

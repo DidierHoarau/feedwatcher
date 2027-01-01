@@ -250,6 +250,8 @@ describe("SourcesIdRoutes (M1/L3)", () => {
       processorPath: "/processors/800-RssProcessor.js",
       dateFetched: new Date("2026-01-01"),
       lastItemDate: new Date("2026-01-02"),
+      itemsBaselineUrl: "https://example.com/feed",
+      itemsBaselineDate: new Date("2026-01-02"),
       lastFetchError: "boom",
       lastFetchErrorDate: new Date("2026-01-03"),
       lastFetchErrorStatus: 500,
@@ -290,6 +292,8 @@ describe("SourcesIdRoutes (M1/L3)", () => {
     expect(source.info.url).toBe("https://example.com/feed.xml");
     expect(source.info.dateFetched).toBeUndefined();
     expect(source.info.lastItemDate).toBeUndefined();
+    expect(source.info.itemsBaselineUrl).toBe("https://example.com/feed.xml");
+    expect(source.info.itemsBaselineDate).toBeUndefined();
     expect(source.info.lastFetchError).toBeUndefined();
     expect(source.info.lastFetchErrorDate).toBeUndefined();
     expect(source.info.lastFetchErrorStatus).toBeUndefined();

@@ -639,6 +639,7 @@ describe("NewsletterRoutes", () => {
       expect(NewsletterBackfillProviders).toHaveBeenCalledWith(expect.anything(), {
         useCatalogue: true,
         userId: "user-1",
+        dryRun: true,
       });
       expect(NewsletterRepairProviderSources).toHaveBeenCalledWith(
         expect.anything(),
@@ -667,6 +668,11 @@ describe("NewsletterRoutes", () => {
       expect(JSON.parse(response.body).orphaned).toEqual([
         { sourceId: "source-2", sourceName: "Beta", feedId: "beta" },
       ]);
+      expect(NewsletterBackfillProviders).toHaveBeenCalledWith(expect.anything(), {
+        useCatalogue: true,
+        userId: "user-1",
+        dryRun: false,
+      });
       expect(NewsletterRepairProviderSources).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ dryRun: false }),

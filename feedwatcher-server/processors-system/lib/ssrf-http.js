@@ -64,6 +64,7 @@ for (const [network, prefix] of [
   ["192.0.0.0", 24],
   ["192.0.2.0", 24],
   ["192.168.0.0", 16],
+  ["192.88.99.0", 24],
   ["198.18.0.0", 15],
   ["198.51.100.0", 24],
   ["203.0.113.0", 24],
@@ -77,6 +78,20 @@ const blockedIPv6 = new net.BlockList();
 for (const [network, prefix] of [
   // ::, ::1 and IPv4-compatible forms such as ::127.0.0.1
   ["::", 96],
+  // IPv4-mapped (::ffff:a.b.c.d) is validated via ipv4FromMapped() first;
+  // this range blocks the SIIT IPv4-translated form ::ffff:0:a.b.c.d.
+  ["::ffff:0:0:0", 96],
+  // NAT64 well-known and local-use prefixes
+  ["64:ff9b::", 96],
+  ["64:ff9b:1::", 48],
+  // 6to4
+  ["2002::", 16],
+  // Documentation, benchmarking, ORCHID and discard-only ranges
+  ["2001:db8::", 32],
+  ["2001:2::", 48],
+  ["2001:10::", 28],
+  ["2001:20::", 28],
+  ["100::", 64],
   ["fc00::", 7],
   ["fe80::", 10],
   ["ff00::", 8],
@@ -84,13 +99,36 @@ for (const [network, prefix] of [
   blockedIPv6.addSubnet(network, prefix, "ipv6");
 }
 
+function normalizeHeaders(headers) {
+  const normalized = {};
+  const source =
+    headers && typeof headers.toJSON === "function"
+      ? headers.toJSON()
+      : headers && typeof headers === "object"
+        ? headers
+        : {};
+  for (const [key, value] of Object.entries(source)) {
+    normalized[String(key).toLowerCase()] = value;
+  }
+  return normalized;
+}
+
 let allowPrivateNetwork = false;
 
 class SsrfHttpError extends Error {
-  constructor(message, statusCode = 400) {
+  constructor(message, statusCode = 400, details = {}) {
     super(message);
     this.name = "SsrfHttpError";
     this.statusCode = statusCode;
+    if (details.response) {
+      this.response = details.response;
+    }
+    if (details.cause) {
+      this.cause = details.cause;
+    }
+    if (details.code) {
+      this.code = details.code;
+    }
   }
 }
 
@@ -284,7 +322,10 @@ async function fetchText(urlRaw, options = {}) {
       if (err && err.code === "ERR_FR_MAX_CONTENT_LENGTH_EXCEEDED") {
         throw new SsrfHttpError("Response too large", 413);
       }
-      throw new SsrfHttpError("Failed to fetch URL", 502);
+      throw new SsrfHttpError("Failed to fetch URL", 502, {
+        cause: err,
+        code: err && err.code,
+      });
     }
     if (response.status === 304) {
       return {
@@ -309,6 +350,12 @@ async function fetchText(urlRaw, options = {}) {
       throw new SsrfHttpError(
         `Failed to fetch URL (HTTP ${response.status})`,
         502,
+        {
+          response: {
+            status: response.status,
+            headers: normalizeHeaders(response.headers),
+          },
+        },
       );
     }
     if (Array.isArray(allowedContentTypes)) {

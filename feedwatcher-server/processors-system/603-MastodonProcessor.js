@@ -6,6 +6,41 @@ const { fetchText } = require("./lib/ssrf-http");
 
 const FETCH_TIMEOUT_MS = 30000;
 
+const SANITIZE_OPTIONS = {
+  allowedTags: [
+    "p",
+    "br",
+    "a",
+    "strong",
+    "em",
+    "b",
+    "i",
+    "u",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "code",
+    "pre",
+    "span",
+  ],
+  allowedAttributes: { a: ["href", "rel"] },
+  allowedSchemes: ["http", "https", "mailto"],
+  transformTags: {
+    a: (tagName, attribs) => {
+      const nextAttribs = { rel: "noopener noreferrer nofollow" };
+      if (attribs.href && /^(https?:|mailto:)/i.test(attribs.href.trim())) {
+        nextAttribs.href = attribs.href;
+      }
+      return { tagName, attribs: nextAttribs };
+    },
+  },
+};
+
+function sanitizeStatusHtml(html) {
+  return sanitizeHtml(String(html || ""), SANITIZE_OPTIONS);
+}
+
 // A handle is @username@instance. The instance must be a plain DNS name: no
 // scheme, port, path or credentials, so it can never redirect the request to
 // another host or an internal address.
@@ -100,9 +135,9 @@ module.exports = {
       sourceItem.url = item.url;
       let content = "";
       if (item.reblog) {
-        content += `[Reblog] ${item.reblog.content}`;
+        content += `[Reblog] ${sanitizeStatusHtml(item.reblog.content)}`;
       } else {
-        content += item.content;
+        content += sanitizeStatusHtml(item.content);
       }
       sourceItem.content = content;
       let title = sanitizeHtml(content, {

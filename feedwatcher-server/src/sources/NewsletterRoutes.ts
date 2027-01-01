@@ -444,7 +444,7 @@ export class NewsletterRoutes {
       try {
         const backfill = await NewsletterBackfillProviders(
           OTelRequestSpan(req),
-          { useCatalogue: true, userId: userSession.userId },
+          { useCatalogue: true, userId: userSession.userId, dryRun },
         );
         const report = await NewsletterRepairProviderSources(
           OTelRequestSpan(req),

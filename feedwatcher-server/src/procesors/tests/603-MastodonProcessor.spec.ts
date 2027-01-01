@@ -3,6 +3,8 @@ import * as dns from "dns";
 import { Source } from "../../model/Source";
 import processor from "../../../processors-system/603-MastodonProcessor";
 
+const ssrfHttp = require("../../../processors-system/lib/ssrf-http");
+
 jest.mock("axios", () => ({
   __esModule: true,
   default: { get: jest.fn() },
@@ -123,5 +125,78 @@ describe("Mastodon processor", () => {
     );
     expect(sourceItems).toHaveLength(1);
     expect(sourceItems[0].title).toBe("Hello");
+  });
+});
+
+describe("Mastodon processor: status HTML sanitization", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(dns.promises.lookup).mockResolvedValue(publicLookup);
+  });
+
+  afterAll(() => {
+    ssrfHttp.closeAgents();
+  });
+
+  test("sanitizes status HTML while keeping safe markup", async () => {
+    jest.mocked(axios.get).mockResolvedValueOnce(
+      jsonResponse([
+        {
+          url: "https://mastodon.social/@user/1",
+          content:
+            '<p onclick="alert(1)">Hi <strong>there</strong><script>alert(2)</script><img src="x" onerror="alert(3)"><a href="javascript:alert(4)">bad</a><a href="https://ok.example/x">good</a></p>',
+          created_at: "2025-10-01T12:00:00.000Z",
+        },
+      ])
+    );
+    const source = new Source();
+    source.info = { url: "@user@mastodon.social", accountId: "123" };
+
+    const sourceItems = await processor.fetchLatest(source, null);
+
+    expect(sourceItems).toHaveLength(1);
+    const content: string = sourceItems[0].content;
+    expect(content).toContain("<p>Hi <strong>there</strong>");
+    expect(content).not.toContain("<script");
+    expect(content).not.toContain("onclick");
+    expect(content).not.toContain("<img");
+    expect(content).not.toContain("onerror");
+    expect(content).not.toContain("javascript:");
+    expect(content).toContain(
+      '<a rel="noopener noreferrer nofollow" href="https://ok.example/x">good</a>'
+    );
+    expect(content).toContain(
+      '<a rel="noopener noreferrer nofollow">bad</a>'
+    );
+    expect(sourceItems[0].title).toBe("Hi therebadgood");
+    expect(sourceItems[0].title).not.toContain("<");
+  });
+
+  test("sanitizes reblog content and derives the title from it", async () => {
+    jest.mocked(axios.get).mockResolvedValueOnce(
+      jsonResponse([
+        {
+          url: "https://mastodon.social/@user/2",
+          content: "<p>outer</p>",
+          reblog: {
+            content:
+              '<p>Reblogged <a href="javascript:alert(1)">x</a><script>bad()</script><em>ok</em></p>',
+          },
+          created_at: "2025-10-01T12:00:00.000Z",
+        },
+      ])
+    );
+    const source = new Source();
+    source.info = { url: "@user@mastodon.social", accountId: "123" };
+
+    const sourceItems = await processor.fetchLatest(source, null);
+
+    expect(sourceItems).toHaveLength(1);
+    expect(sourceItems[0].content).toContain(
+      "[Reblog] <p>Reblogged <a rel=\"noopener noreferrer nofollow\">x</a><em>ok</em></p>"
+    );
+    expect(sourceItems[0].content).not.toContain("javascript:");
+    expect(sourceItems[0].content).not.toContain("<script");
+    expect(sourceItems[0].title).toBe("[Reblog] Reblogged xok");
   });
 });

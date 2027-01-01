@@ -81,7 +81,7 @@ describe("Podcast processor: shared fetch context", () => {
     lookupSpy.mockRestore();
   });
 
-  test("a 304 makes test return null and fetchLatest reject as not modified", async () => {
+  test("a 304 makes test and fetchLatest reject as not modified", async () => {
     const lookupSpy = jest
       .spyOn(dns.promises, "lookup")
       .mockResolvedValue(publicLookup);
@@ -100,10 +100,107 @@ describe("Podcast processor: shared fetch context", () => {
       },
     });
 
-    await expect(processor.test(source, context)).resolves.toBeNull();
+    await expect(processor.test(source, context)).rejects.toMatchObject({
+      name: "FeedNotModifiedError",
+    });
     await expect(
       processor.fetchLatest(source, null, context)
     ).rejects.toMatchObject({ name: "FeedNotModifiedError" });
+    expect(getSpy).toHaveBeenCalledTimes(1);
+
+    getSpy.mockRestore();
+    lookupSpy.mockRestore();
+  });
+
+  test("test propagates HTTP status and Retry-After errors", async () => {
+    const lookupSpy = jest
+      .spyOn(dns.promises, "lookup")
+      .mockResolvedValue(publicLookup);
+    const getSpy = jest.spyOn(axios, "get").mockResolvedValue({
+      status: 503,
+      headers: { "retry-after": "60" },
+      data: "",
+    } as any);
+    const source = new Source();
+    source.info = { url: "https://example.com/podcast.xml" };
+
+    await expect(processor.test(source)).rejects.toMatchObject({
+      name: "SsrfHttpError",
+      statusCode: 502,
+      response: { status: 503, headers: { "retry-after": "60" } },
+    });
+    expect(getSpy).toHaveBeenCalledTimes(1);
+
+    getSpy.mockRestore();
+    lookupSpy.mockRestore();
+  });
+
+  test("test propagates network errors", async () => {
+    const lookupSpy = jest
+      .spyOn(dns.promises, "lookup")
+      .mockResolvedValue(publicLookup);
+    const networkError = Object.assign(new Error("timeout"), {
+      code: "ETIMEDOUT",
+    });
+    const getSpy = jest.spyOn(axios, "get").mockRejectedValue(networkError);
+    const source = new Source();
+    source.info = { url: "https://example.com/podcast.xml" };
+
+    await expect(processor.test(source)).rejects.toMatchObject({
+      name: "SsrfHttpError",
+      statusCode: 502,
+      code: "ETIMEDOUT",
+    });
+    expect(getSpy).toHaveBeenCalledTimes(1);
+
+    getSpy.mockRestore();
+    lookupSpy.mockRestore();
+  });
+
+  test("test returns null when the response body is not parseable XML", async () => {
+    const lookupSpy = jest
+      .spyOn(dns.promises, "lookup")
+      .mockResolvedValue(publicLookup);
+    const getSpy = jest.spyOn(axios, "get").mockResolvedValue({
+      status: 200,
+      headers: { "content-type": "application/rss+xml" },
+      data: "this is not a feed",
+    } as any);
+    const source = new Source();
+    source.info = { url: "https://example.com/podcast.xml" };
+
+    await expect(processor.test(source)).resolves.toBeNull();
+    expect(getSpy).toHaveBeenCalledTimes(1);
+
+    getSpy.mockRestore();
+    lookupSpy.mockRestore();
+  });
+
+  test("test returns null for a valid feed without audio enclosures", async () => {
+    const lookupSpy = jest
+      .spyOn(dns.promises, "lookup")
+      .mockResolvedValue(publicLookup);
+    const blogFeedXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Plain Blog</title>
+    <item>
+      <title>Post</title>
+      <link>https://example.com/post</link>
+      <pubDate>Wed, 01 Oct 2025 12:00:00 GMT</pubDate>
+      <description>No audio</description>
+    </item>
+  </channel>
+</rss>`;
+    const getSpy = jest.spyOn(axios, "get").mockResolvedValue({
+      status: 200,
+      headers: { "content-type": "application/rss+xml" },
+      data: blogFeedXml,
+    } as any);
+    const source = new Source();
+    source.info = { url: "https://example.com/blog.xml" };
+
+    await expect(processor.test(source)).resolves.toBeNull();
     expect(getSpy).toHaveBeenCalledTimes(1);
 
     getSpy.mockRestore();
@@ -213,12 +310,13 @@ describe("Podcast processor: Test URL", () => {
   );
 
   test(
-    "URL: Invalid URL returns null",
+    "URL: Invalid URL rejects instead of returning null",
     async () => {
       const source = new Source();
       source.info = { url: "https://notapodcast.invalid/feed.xml" };
-      const testResult = await processor.test(source);
-      expect(testResult).toBeNull();
+      await expect(processor.test(source)).rejects.toMatchObject({
+        name: "SsrfHttpError",
+      });
     },
     20000
   );

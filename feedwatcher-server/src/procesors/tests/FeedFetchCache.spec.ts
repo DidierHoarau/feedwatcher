@@ -1,9 +1,12 @@
 import axios from "axios";
 import * as dns from "dns";
 
-const { createFeedFetchContext, FeedNotModifiedError } = require(
-  "../../../processors-system/lib/feed-cache"
-);
+const {
+  createFeedFetchContext,
+  FeedNotModifiedError,
+  loadFeed,
+  loadJson,
+} = require("../../../processors-system/lib/feed-cache");
 const ssrfHttp = require("../../../processors-system/lib/ssrf-http");
 
 jest.mock("axios", () => ({
@@ -186,6 +189,159 @@ describe("feed-cache createFeedFetchContext", () => {
       etag: null,
       lastModified: null,
     });
+  });
+});
+
+describe("feed-cache parse errors and JSON helpers", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    ssrfHttp.configure({ allowPrivateNetwork: false });
+    jest.mocked(dns.promises.lookup).mockResolvedValue(publicLookup);
+  });
+
+  test("tags parse failures in getFeed and caches the tagged error", async () => {
+    jest.mocked(axios.get).mockResolvedValue(response(200, {}, "not xml"));
+    jest.mocked(parseFeed).mockImplementationOnce(() => {
+      throw new Error("Invalid feed");
+    });
+    const context = createFeedFetchContext();
+
+    const error = await context
+      .getFeed("https://example.com/feed")
+      .catch((err: any) => err);
+
+    expect(error.message).toBe("Invalid feed");
+    expect(error.feedParseError).toBe(true);
+
+    const cached = await context
+      .getFeed("https://example.com/feed")
+      .catch((err: any) => err);
+    expect(cached).toBe(error);
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  test("getJson parses and caches JSON per URL within the cycle", async () => {
+    jest.mocked(axios.get).mockResolvedValue(
+      response(200, { "content-type": "application/json" }, '{"ok":true}')
+    );
+    const context = createFeedFetchContext();
+
+    const first = await context.getJson("https://example.com/api", {
+      timeoutMs: 1234,
+      maxContentLength: 4321,
+      headers: { Accept: "application/json" },
+    });
+    const second = await context.getJson("https://example.com/api");
+
+    expect(first).toEqual({ ok: true });
+    expect(second).toBe(first);
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    const options = jest.mocked(axios.get).mock.calls[0][1] as any;
+    expect(options.timeout).toBe(1234);
+    expect(options.maxContentLength).toBe(4321);
+    expect(options.headers.Accept).toBe("application/json");
+  });
+
+  test("getJson rejects a non-JSON content type", async () => {
+    jest
+      .mocked(axios.get)
+      .mockResolvedValue(response(200, { "content-type": "text/html" }, "{}"));
+    const context = createFeedFetchContext();
+
+    await expect(
+      context.getJson("https://example.com/api")
+    ).rejects.toMatchObject({ statusCode: 415 });
+  });
+
+  test("getJson caches parse failures", async () => {
+    jest.mocked(axios.get).mockResolvedValue(
+      response(200, { "content-type": "application/json" }, "not json")
+    );
+    const context = createFeedFetchContext();
+
+    await expect(
+      context.getJson("https://example.com/api")
+    ).rejects.toBeInstanceOf(SyntaxError);
+    await expect(
+      context.getJson("https://example.com/api")
+    ).rejects.toBeInstanceOf(SyntaxError);
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  test("loadFeed uses the context cache when available", async () => {
+    jest.mocked(axios.get).mockResolvedValue(response(200, {}, "<rss/>"));
+    const context = createFeedFetchContext();
+
+    const first = await loadFeed("https://example.com/feed", context);
+    const second = await loadFeed("https://example.com/feed", context, {
+      timeoutMs: 1000,
+    });
+
+    expect(second).toBe(first);
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  test("loadFeed without a context forwards options and signal and tags parse errors", async () => {
+    jest.mocked(axios.get).mockResolvedValue(response(200, {}, "<rss/>"));
+    const controller = new AbortController();
+
+    const feed = await loadFeed("https://example.com/feed", {
+      signal: controller.signal,
+    }, { timeoutMs: 2345, maxContentLength: 6789 });
+
+    expect(feed.title).toBe("Parsed Feed");
+    const options = jest.mocked(axios.get).mock.calls[0][1] as any;
+    expect(options.timeout).toBe(2345);
+    expect(options.maxContentLength).toBe(6789);
+    expect(options.signal).toBe(controller.signal);
+
+    jest.mocked(axios.get).mockResolvedValueOnce(response(200, {}, "bad"));
+    jest.mocked(parseFeed).mockImplementationOnce(() => {
+      throw new Error("Cannot parse");
+    });
+    const error = await loadFeed("https://example.com/bad", null).catch(
+      (err: any) => err
+    );
+    expect(error.message).toBe("Cannot parse");
+    expect(error.feedParseError).toBe(true);
+  });
+
+  test("loadJson without a context enforces JSON content type and forwards the signal", async () => {
+    jest.mocked(axios.get).mockResolvedValue(
+      response(200, { "content-type": "application/json" }, '{"value":1}')
+    );
+    const controller = new AbortController();
+
+    const data = await loadJson("https://example.com/api", {
+      signal: controller.signal,
+    }, { timeoutMs: 2345, maxContentLength: 6789 });
+
+    expect(data).toEqual({ value: 1 });
+    const options = jest.mocked(axios.get).mock.calls[0][1] as any;
+    expect(options.timeout).toBe(2345);
+    expect(options.maxContentLength).toBe(6789);
+    expect(options.signal).toBe(controller.signal);
+
+    jest
+      .mocked(axios.get)
+      .mockResolvedValueOnce(response(200, { "content-type": "text/plain" }, "{}"));
+    await expect(loadJson("https://example.com/api", null)).rejects.toMatchObject(
+      { statusCode: 415 }
+    );
+  });
+
+  test("loadJson shares one request per cycle through context.getJson", async () => {
+    jest.mocked(axios.get).mockResolvedValue(
+      response(200, { "content-type": "application/json" }, '{"value":2}')
+    );
+    const context = createFeedFetchContext();
+
+    const first = await loadJson("https://example.com/api", context);
+    const second = await loadJson("https://example.com/api", context);
+
+    expect(first).toEqual({ value: 2 });
+    expect(second).toBe(first);
+    expect(axios.get).toHaveBeenCalledTimes(1);
   });
 });
 

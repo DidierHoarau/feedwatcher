@@ -35,11 +35,29 @@ function parseWikipediaUrl(raw) {
   if (!url.pathname.startsWith("/wiki/")) {
     return null;
   }
-  const pageName = url.pathname.slice("/wiki/".length);
+  const rawPageName = url.pathname.slice("/wiki/".length);
+  if (!rawPageName) {
+    return null;
+  }
+  let pageName;
+  try {
+    pageName = decodeURIComponent(rawPageName);
+  } catch {
+    return null;
+  }
   if (!pageName) {
     return null;
   }
   return { pageLanguage: match[1], pageName };
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 async function fetchJson(url) {
@@ -70,7 +88,7 @@ module.exports = {
       return null;
     }
     const pageInfo = await fetchJson(
-      `https://${page.pageLanguage}.wikipedia.org/w/rest.php/v1/page/${page.pageName}/bare`,
+      `https://${page.pageLanguage}.wikipedia.org/w/rest.php/v1/page/${encodeURIComponent(page.pageName)}/bare`,
     );
     return { name: pageInfo.title, icon: "wikipedia" };
   },
@@ -82,10 +100,11 @@ module.exports = {
     }
     const { pageLanguage, pageName } = page;
     const pageHistory = await fetchJson(
-      `https://${pageLanguage}.wikipedia.org/w/rest.php/v1/page/${pageName}/history`,
+      `https://${pageLanguage}.wikipedia.org/w/rest.php/v1/page/${encodeURIComponent(pageName)}/history`,
     );
     const pageRevisions = _.sortBy(pageHistory.revisions, ["timestamp"]);
     const sourceItems = [];
+    let previousRevisionId = null;
     for (let i = 0; i < pageRevisions.length; i++) {
       const item = pageRevisions[i];
       // Hidden revisions can have a suppressed user or a missing comment;
@@ -98,16 +117,17 @@ module.exports = {
       const userName = item.user && item.user.name ? item.user.name : "(hidden user)";
       sourceItem.url = source.info.url;
       sourceItem.title = comment.substring(0, 20);
-      sourceItem.content = `Comment: <br/>${comment}<br>Author: ${userName}<br />Change Size: ${item.delta}/${item.size}`;
-      if (i > 0) {
-        sourceItem.content += `<br />Difference: <a href="https://${pageLanguage}.wikipedia.org/w/index.php?title=${pageName}&diff=${
+      sourceItem.content = `Comment: <br/>${escapeHtml(comment)}<br>Author: ${escapeHtml(userName)}<br />Change Size: ${item.delta}/${item.size}`;
+      if (previousRevisionId !== null) {
+        sourceItem.content += `<br />Difference: <a href="https://${pageLanguage}.wikipedia.org/w/index.php?title=${encodeURIComponent(pageName)}&diff=${
           item.id
-        }&oldid=${pageRevisions[i - 1].id}" target="_blank">Link</a>`;
+        }&oldid=${previousRevisionId}" target="_blank">Link</a>`;
       }
       sourceItem.datePublished = new Date(item.timestamp);
       // Every revision shares the source URL: dedupe on the revision id.
       sourceItem.info = { itemId: item.id };
       sourceItems.push(sourceItem);
+      previousRevisionId = item.id;
     }
     return sourceItems;
   },

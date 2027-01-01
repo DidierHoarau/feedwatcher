@@ -1,8 +1,17 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const axios = require("axios");
 const { parseFeed } = require("@rowanmanning/feed-parser");
+const { sanitizeFeedItemUrl } = require("./lib/feed-item-url");
 
 const CHANNEL_ID_PATTERN = /^UC[A-Za-z0-9_-]{22}$/;
+const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+
+function extractVideoId(item) {
+  if (!item || typeof item.id !== "string") {
+    return null;
+  }
+  return item.id.split(":")[2] || null;
+}
 
 const AXIOS_TIMEOUT_MS = 10000;
 
@@ -141,6 +150,9 @@ function recordCircuitSuccess(key) {
 }
 
 async function probeIsShort(videoId, signal) {
+  if (!VIDEO_ID_PATTERN.test(String(videoId || ""))) {
+    return { definitive: false, isShort: false };
+  }
   try {
     const response = await axios.get(`https://www.youtube.com/shorts/${videoId}`, {
       maxRedirects: 0,
@@ -451,7 +463,10 @@ module.exports = {
     const uniqueVideoIdsToProbe = [];
     const seenVideoIds = new Set();
     for (const item of feed.items) {
-      const videoId = item.id.split(":")[2];
+      const videoId = extractVideoId(item);
+      if (!videoId || !VIDEO_ID_PATTERN.test(videoId)) {
+        continue;
+      }
       if (seenVideoIds.has(videoId)) {
         continue;
       }
@@ -471,17 +486,22 @@ module.exports = {
     }
     for (let item of feed.items) {
       const sourceItem = {};
-      sourceItem.url = item.url;
+      sourceItem.url = sanitizeFeedItemUrl(item.url);
       sourceItem.title = item.title;
       sourceItem.content = item.content || "";
-      sourceItem.content += `<iframe src='https://www.youtube.com/embed/${
-        item.id.split(":")[2]
-      }/' frameborder='0' allowfullscreen ></iframe >`;
+      const videoId = extractVideoId(item);
+      const hasValidVideoId = Boolean(
+        videoId && VIDEO_ID_PATTERN.test(videoId)
+      );
+      if (hasValidVideoId) {
+        sourceItem.content += `<iframe src='https://www.youtube.com/embed/${videoId}/' frameborder='0' allowfullscreen ></iframe >`;
+      }
       sourceItem.datePublished = new Date(item.published);
-      sourceItem.thumbnail = item.image.url;
-      const videoId = item.id.split(":")[2];
-      let isShort = shortsProbeCache.get(videoId);
-      if (isShort === undefined) {
+      sourceItem.thumbnail = item.image && item.image.url ? item.image.url : null;
+      let isShort = hasValidVideoId
+        ? shortsProbeCache.get(videoId)
+        : undefined;
+      if (isShort === undefined && hasValidVideoId) {
         isShort = getCachedShortsClassification(videoId);
       }
       if (isShort) {

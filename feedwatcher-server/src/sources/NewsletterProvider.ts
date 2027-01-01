@@ -160,8 +160,9 @@ export async function NewsletterResolveProviderForUrl(
  */
 export async function NewsletterBackfillProviders(
   span: Span,
-  options: { useCatalogue: boolean; userId?: string },
+  options: { useCatalogue: boolean; userId?: string; dryRun?: boolean },
 ): Promise<NewsletterBackfillResult> {
+  const dryRun = options.dryRun === true;
   const baseUrl = newsletterConfigured();
   if (baseUrl === "") {
     return { scanned: 0, tagged: 0 };
@@ -202,15 +203,19 @@ export async function NewsletterBackfillProviders(
     if (!feedId || !origin || !verifiedOrigins.has(origin)) {
       continue;
     }
-    source.info.provider = NEWSLETTER_PROVIDER;
-    source.info.providerFeedId = feedId;
-    source.info.providerUrl = source.info.url;
-    await SourcesDataUpdate(span, source);
+    if (!dryRun) {
+      source.info.provider = NEWSLETTER_PROVIDER;
+      source.info.providerFeedId = feedId;
+      source.info.providerUrl = source.info.url;
+      await SourcesDataUpdate(span, source);
+    }
     tagged++;
   }
   if (tagged > 0) {
     logger.info(
-      `Newsletter provider backfill tagged ${tagged} of ${sources.length} sources`,
+      dryRun
+        ? `Newsletter provider backfill would tag ${tagged} of ${sources.length} sources`
+        : `Newsletter provider backfill tagged ${tagged} of ${sources.length} sources`,
       span,
     );
   }
