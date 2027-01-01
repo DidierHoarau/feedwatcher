@@ -56,6 +56,7 @@ describe("ssrf-http isPrivateAddress", () => {
     "192.0.0.1",
     "192.0.2.1",
     "192.168.0.1",
+    "192.88.99.1",
     "198.18.0.1",
     "198.19.255.255",
     "198.51.100.1",
@@ -74,6 +75,16 @@ describe("ssrf-http isPrivateAddress", () => {
     "ff02::1",
     "::ffff:127.0.0.1",
     "::ffff:7f00:1",
+    "::ffff:0:127.0.0.1",
+    "::ffff:0:7f00:1",
+    "64:ff9b::7f00:1",
+    "64:ff9b:1::7f00:1",
+    "2002:7f00:1::",
+    "2001:db8::1",
+    "2001:2::1",
+    "2001:1f::1",
+    "2001:20::1",
+    "100::1",
     "not-an-ip",
     "",
   ])("flags %s as private", (ip) => {
@@ -245,6 +256,64 @@ describe("ssrf-http fetchText", () => {
     await expect(
       ssrfHttp.fetchText("https://example.com/missing")
     ).rejects.toMatchObject({ statusCode: 502 });
+  });
+
+  test("preserves the upstream status and Retry-After on 503", async () => {
+    jest.mocked(axios.get).mockResolvedValue({
+      status: 503,
+      headers: { "Retry-After": "60", "Content-Type": "text/plain" },
+      data: "unavailable",
+    } as any);
+
+    const error = await ssrfHttp
+      .fetchText("https://example.com/feed")
+      .catch((err: any) => err);
+
+    expect(error).toBeInstanceOf(ssrfHttp.SsrfHttpError);
+    expect(error.name).toBe("SsrfHttpError");
+    expect(error.message).toBe("Failed to fetch URL (HTTP 503)");
+    expect(error.statusCode).toBe(502);
+    expect(error.response).toEqual({
+      status: 503,
+      headers: { "retry-after": "60", "content-type": "text/plain" },
+    });
+  });
+
+  test("normalizes AxiosHeaders-style response headers", async () => {
+    jest.mocked(axios.get).mockResolvedValue({
+      status: 429,
+      headers: {
+        toJSON: () => ({ "Retry-After": "120", "X-Other": "1" }),
+      },
+      data: "",
+    } as any);
+
+    await expect(
+      ssrfHttp.fetchText("https://example.com/feed")
+    ).rejects.toMatchObject({
+      statusCode: 502,
+      response: {
+        status: 429,
+        headers: { "retry-after": "120", "x-other": "1" },
+      },
+    });
+  });
+
+  test("keeps the network error code and cause on transport failures", async () => {
+    const networkError = Object.assign(new Error("timeout of 10000ms exceeded"), {
+      code: "ETIMEDOUT",
+    });
+    jest.mocked(axios.get).mockRejectedValue(networkError);
+
+    const error = await ssrfHttp
+      .fetchText("https://example.com/feed")
+      .catch((err: any) => err);
+
+    expect(error).toBeInstanceOf(ssrfHttp.SsrfHttpError);
+    expect(error.message).toBe("Failed to fetch URL");
+    expect(error.statusCode).toBe(502);
+    expect(error.code).toBe("ETIMEDOUT");
+    expect(error.cause).toBe(networkError);
   });
 
   test("maps the size-cap error to 413", async () => {

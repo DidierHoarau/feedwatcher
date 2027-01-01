@@ -88,9 +88,15 @@ fetchLatest: async (source, lastSourceItemSaved, context) => {
 ```
 
 - `context.getFeed(url, options)` returns the parsed feed (`@rowanmanning/feed-parser`), reusing the HTTP response and parse result for that URL within the cycle.
+- `context.getJson(url, options)` fetches a URL through the same SSRF-safe client with an `application/json` content-type check and returns the parsed JSON, cached per URL for the cycle. Bundled API processors use it so `test()` and `fetchLatest()` share one request.
+- Shared helpers from `processors-system/lib/feed-cache.js` do the same when no context is available: `loadFeed(url, context, options)` and `loadJson(url, context, options)`. Both route through `ssrf-http`, forward `context.signal` and honour `timeoutMs`/`maxContentLength`. Bundled feed processors map parsed feed items with `feedToSourceItems(feed)` from `processors-system/lib/feed-items.js`.
 - `ETag`/`Last-Modified` are persisted per source and sent back as `If-None-Match`/`If-Modified-Since` on the next cycle.
 - On `304 Not Modified` it throws a `FeedNotModifiedError` (`err.name === "FeedNotModifiedError"`); the scheduler treats it as a successful fetch with no new items, without parsing the body.
 - The scheduler passes an `AbortSignal` through the context, so a timeout cancels the HTTP request.
 - `context.signal` is exposed for processors that issue their own HTTP calls: pass it into their request config (for example `signal: context?.signal` in axios) so a pool timeout aborts in-flight requests.
 
-The extra argument is optional: processors that only need the older `test(source)` / `fetchLatest(source, last)` signatures keep working unchanged. `processors-system/700-PodcastProcessor.js` and `processors-system/800-RssProcessor.js` are reference implementations; the helper module is `processors-system/lib/feed-cache.js`.
+The extra argument is optional: processors that only need the older `test(source)` / `fetchLatest(source, last)` signatures keep working unchanged. `processors-system/700-PodcastProcessor.js` and `processors-system/800-RssProcessor.js` are reference implementations; the helper modules are `processors-system/lib/feed-cache.js` and `processors-system/lib/feed-items.js`.
+
+## Matching source URLs
+
+Match source URLs on the parsed hostname and an anchored pathname, never on a substring regex of the raw URL string. A raw match like `/.*github.com\/(.*)\/(.*)/` also accepts `https://evil.example/?u=github.com/a/b`, and interpolating an unvalidated captured segment into an upstream URL allows path/query injection. Parse with `new URL(String(source.info.url))`, reject non-`http(s)` URLs and URLs with credentials, compare the lowercased `hostname` against an explicit allowlist, anchor the pathname pattern (`^...$`), and `decodeURIComponent` then `encodeURIComponent` captured segments before building the upstream URL.

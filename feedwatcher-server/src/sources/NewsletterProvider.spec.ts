@@ -193,6 +193,24 @@ describe("NewsletterProvider", () => {
       expect(SourcesDataUpdate).toHaveBeenCalledTimes(1);
     });
 
+    test("dry-run reports would-be tags without mutating or writing sources", async () => {
+      const source = newSource("s1", {
+        url: `${INTERNAL}/rss/morningbrew.aaaa`,
+      });
+      jest.mocked(SourcesDataListAll).mockResolvedValue([source]);
+
+      const result = await NewsletterBackfillProviders({} as any, {
+        useCatalogue: false,
+        dryRun: true,
+      });
+
+      expect(result).toEqual({ scanned: 1, tagged: 1 });
+      expect(source.info.provider).toBeUndefined();
+      expect(source.info.providerFeedId).toBeUndefined();
+      expect(source.info.providerUrl).toBeUndefined();
+      expect(SourcesDataUpdate).not.toHaveBeenCalled();
+    });
+
     test("never tags a foreign origin", async () => {
       const source = newSource("s1", {
         url: "https://elsewhere.example/rss/morningbrew",

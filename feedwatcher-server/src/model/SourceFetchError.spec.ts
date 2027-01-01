@@ -1,5 +1,7 @@
 import { SourceFetchErrorClassify } from "./SourceFetchError";
 
+const { SsrfHttpError } = require("../../processors-system/lib/ssrf-http.js");
+
 function httpError(
   status: number,
   headers: Record<string, string> = {},
@@ -89,6 +91,85 @@ describe("SourceFetchErrorClassify", () => {
         httpError(500, { "retry-after": "60" }),
       );
       expect(info.retryAfterSeconds).toBeNull();
+    });
+
+    test("should read Retry-After from a headers object with a get() method", () => {
+      const headers = {
+        get: (name: string) =>
+          name.toLowerCase() === "retry-after" ? "90" : undefined,
+      };
+      const err = Object.assign(new Error("Too many requests"), {
+        response: { status: 429, headers, data: "" },
+      });
+      expect(SourceFetchErrorClassify(err)).toEqual({
+        status: 429,
+        errorClass: "rateLimited",
+        retryAfterSeconds: 90,
+      });
+    });
+  });
+
+  describe("SsrfHttpError classification", () => {
+    //
+    test("should classify a 503 SsrfHttpError with response headers", () => {
+      const error = new SsrfHttpError("Failed to fetch URL (HTTP 503)", 502, {
+        response: {
+          status: 503,
+          headers: { "retry-after": "60" },
+        },
+      });
+      expect(SourceFetchErrorClassify(error)).toEqual({
+        status: 503,
+        errorClass: "rateLimited",
+        retryAfterSeconds: 60,
+      });
+    });
+
+    test("should classify a 404/410 SsrfHttpError as permanent", () => {
+      for (const status of [404, 410]) {
+        const error = new SsrfHttpError(
+          `Failed to fetch URL (HTTP ${status})`,
+          502,
+          { response: { status, headers: {} } },
+        );
+        expect(SourceFetchErrorClassify(error)).toEqual({
+          status,
+          errorClass: "permanent",
+          retryAfterSeconds: null,
+        });
+      }
+    });
+
+    test("should classify a 5xx SsrfHttpError as transient", () => {
+      const error = new SsrfHttpError("Failed to fetch URL (HTTP 500)", 502, {
+        response: { status: 500, headers: {} },
+      });
+      expect(SourceFetchErrorClassify(error)).toEqual({
+        status: 500,
+        errorClass: "transient",
+        retryAfterSeconds: null,
+      });
+    });
+
+    test("should classify a network SsrfHttpError by its copied code", () => {
+      const error = new SsrfHttpError("Failed to fetch URL", 502, {
+        cause: Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }),
+        code: "ETIMEDOUT",
+      });
+      expect(SourceFetchErrorClassify(error)).toEqual({
+        status: null,
+        errorClass: "transient",
+        retryAfterSeconds: null,
+      });
+    });
+
+    test("should not use the local statusCode as the upstream status", () => {
+      const error = new SsrfHttpError("URL not allowed", 400);
+      expect(SourceFetchErrorClassify(error)).toEqual({
+        status: null,
+        errorClass: "unknown",
+        retryAfterSeconds: null,
+      });
     });
   });
 

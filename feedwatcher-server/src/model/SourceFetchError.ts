@@ -65,8 +65,14 @@ function errorResponse(err: any): any {
 }
 
 function sourceFetchRetryAfterSeconds(response: any): number | null {
-  const header =
-    response?.headers?.["retry-after"] ?? response?.headers?.["Retry-After"];
+  const headers = response?.headers;
+  let header: any = undefined;
+  if (headers && typeof headers.get === "function") {
+    header = headers.get("retry-after");
+  }
+  if (header === undefined || header === null || header === "") {
+    header = headers?.["retry-after"] ?? headers?.["Retry-After"];
+  }
   if (header === undefined || header === null || header === "") {
     return null;
   }

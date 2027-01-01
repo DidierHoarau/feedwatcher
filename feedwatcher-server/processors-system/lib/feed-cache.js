@@ -46,6 +46,7 @@ function createFeedFetchContext(options = {}) {
   const baseHeaders = options.headers || {};
   const rewriteBase = options.rewriteBase || null;
   const cache = new Map();
+  const jsonCache = new Map();
   const notModifiedUrls = new Set();
   let updatedState = null;
 
@@ -125,6 +126,9 @@ function createFeedFetchContext(options = {}) {
     try {
       feed = parseFeed(response.data);
     } catch (err) {
+      if (err && typeof err === "object") {
+        err.feedParseError = true;
+      }
       cache.set(url, { error: err });
       throw err;
     }
@@ -138,15 +142,80 @@ function createFeedFetchContext(options = {}) {
     return feed;
   }
 
+  async function getJson(url, fetchOptions = {}) {
+    const cached = jsonCache.get(url);
+    if (cached) {
+      if (cached.error) {
+        throw cached.error;
+      }
+      return cached.data;
+    }
+    let data;
+    try {
+      const response = await fetchText(url, {
+        timeoutMs: fetchOptions.timeoutMs,
+        maxContentLength: fetchOptions.maxContentLength,
+        allowedContentTypes: ["application/json"],
+        headers: fetchOptions.headers,
+        signal,
+      });
+      data = JSON.parse(response.data);
+    } catch (err) {
+      jsonCache.set(url, { error: err });
+      throw err;
+    }
+    jsonCache.set(url, { data });
+    return data;
+  }
+
   return {
     getFeed,
+    getJson,
     isNotModified: (url) => notModifiedUrls.has(url),
     getUpdatedState: () => updatedState,
     signal: signal || undefined,
   };
 }
 
+// Shared feed helper usable with or without a per-cycle context. Parse
+// failures are tagged so a processor's test() can tell a non-matching body
+// from a real fetch error.
+async function loadFeed(url, context, options = {}) {
+  if (context && typeof context.getFeed === "function") {
+    return context.getFeed(url, options);
+  }
+  const response = await fetchText(url, {
+    ...options,
+    allowedContentTypes: null,
+    signal: options.signal ?? (context && context.signal),
+  });
+  try {
+    return parseFeed(response.data);
+  } catch (err) {
+    if (err && typeof err === "object") {
+      err.feedParseError = true;
+    }
+    throw err;
+  }
+}
+
+// Shared JSON helper for bundled API processors, routed through the SSRF-safe
+// fetch and cached per cycle by context.getJson().
+async function loadJson(url, context, options = {}) {
+  if (context && typeof context.getJson === "function") {
+    return context.getJson(url, options);
+  }
+  const response = await fetchText(url, {
+    ...options,
+    allowedContentTypes: ["application/json"],
+    signal: options.signal ?? (context && context.signal),
+  });
+  return JSON.parse(response.data);
+}
+
 module.exports = {
   createFeedFetchContext,
   FeedNotModifiedError,
+  loadFeed,
+  loadJson,
 };

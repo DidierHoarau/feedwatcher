@@ -192,6 +192,10 @@ export class SourcesIdRoutes {
             delete source.info.autoDisabledDate;
             delete source.info.autoDisabledReason;
             delete source.info.retryAfterUntil;
+            // Reset the item watermark for the new URL: items of the new feed
+            // must not be filtered against the previous URL's latest item.
+            delete source.info.itemsBaselineDate;
+            source.info.itemsBaselineUrl = url;
             const checkError = await ProcessorsCheckSource(
               OTelRequestSpan(req),
               source,

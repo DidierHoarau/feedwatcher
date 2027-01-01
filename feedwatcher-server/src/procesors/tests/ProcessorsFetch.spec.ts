@@ -62,6 +62,41 @@ const PODCAST_XML = `<?xml version="1.0" encoding="UTF-8"?>
   </channel>
 </rss>`;
 
+const OLD_FEED_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Old Feed</title>
+    <item>
+      <title>Old Item</title>
+      <link>https://example.com/old-item</link>
+      <guid>https://example.com/old-item</guid>
+      <pubDate>Tue, 15 Dec 2026 12:00:00 GMT</pubDate>
+      <description>Old</description>
+    </item>
+  </channel>
+</rss>`;
+
+const NEW_FEED_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>New Feed</title>
+    <item>
+      <title>New Item A</title>
+      <link>https://example.com/new-a</link>
+      <guid>https://example.com/new-a</guid>
+      <pubDate>Wed, 01 Jan 2025 12:00:00 GMT</pubDate>
+      <description>New A</description>
+    </item>
+    <item>
+      <title>New Item B</title>
+      <link>https://example.com/new-b</link>
+      <guid>https://example.com/new-b</guid>
+      <pubDate>Thu, 02 Jan 2025 12:00:00 GMT</pubDate>
+      <description>New B</description>
+    </item>
+  </channel>
+</rss>`;
+
 const ATOM_XML = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>Local Atom Feed</title>
@@ -286,12 +321,15 @@ afterEach(async () => {
   fs.removeSync(tempDir);
 });
 
-async function createSource(sourceId: string, url: string): Promise<Source> {
+async function createSourceWithInfo(
+  sourceId: string,
+  info: any,
+): Promise<Source> {
   const source = new Source();
   source.id = sourceId;
   source.userId = "user-1";
   source.name = "Test Source";
-  source.info = { url };
+  source.info = { ...info };
   await DbUtilsExecSQL(
     span,
     "INSERT INTO sources (id, userId, name, info) VALUES (?, ?, ?, ?)",
@@ -299,6 +337,19 @@ async function createSource(sourceId: string, url: string): Promise<Source> {
   );
   return source;
 }
+
+async function createSource(sourceId: string, url: string): Promise<Source> {
+  return createSourceWithInfo(sourceId, { url });
+}
+
+const RSS_PROCESSOR_PATH = path.resolve(
+  PROCESSORS_SYSTEM_DIR,
+  "800-RssProcessor.js",
+);
+const PODCAST_PROCESSOR_PATH = path.resolve(
+  PROCESSORS_SYSTEM_DIR,
+  "700-PodcastProcessor.js",
+);
 
 async function reloadSource(sourceId: string): Promise<Source> {
   const rows = await DbUtilsQuerySQL(span, "SELECT * FROM sources WHERE id = ?", [
@@ -697,5 +748,391 @@ describe("ProcessorsFetchFailuresSummary", () => {
         },
       ]),
     ).toBe("Source fetch cycle summary: 2 failed (circuit open: 1, no processor: 1)");
+  });
+});
+
+describe("ProcessorsFetchSourceItems saved processor selection (H2/H3)", () => {
+  test("existing RSS source against 503 + Retry-After records the real rate-limited error", async () => {
+    handler = (_req, res) => {
+      send(res, 503, { "Retry-After": "60" }, "");
+    };
+    const source = await createSourceWithInfo("src-rss-503", {
+      url: `${baseUrl}/feed.xml`,
+      processorPath: RSS_PROCESSOR_PATH,
+    });
+
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      source,
+      undefined,
+      { suppressFailureLog: true },
+    );
+
+    expect(requests).toHaveLength(1);
+    expect(outcome).toMatchObject({
+      sourceId: "src-rss-503",
+      processed: false,
+      errorClass: "rateLimited",
+      status: 503,
+      circuitOpen: false,
+    });
+    const info = (await reloadSource("src-rss-503")).info;
+    expect(info.lastFetchErrorClass).toBe("rateLimited");
+    expect(info.lastFetchErrorStatus).toBe(503);
+    expect(info.lastFetchError).not.toContain("No processor found");
+    expect(info.retryAfterUntil).toBeTruthy();
+    expect(new Date(info.retryAfterUntil).getTime()).toBeGreaterThan(
+      Date.now(),
+    );
+  });
+
+  test("existing RSS source against 404 records a permanent error", async () => {
+    handler = (_req, res) => {
+      send(res, 404, {}, "");
+    };
+    const source = await createSourceWithInfo("src-rss-404", {
+      url: `${baseUrl}/feed.xml`,
+      processorPath: RSS_PROCESSOR_PATH,
+    });
+
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      source,
+      undefined,
+      { suppressFailureLog: true },
+    );
+
+    expect(outcome).toMatchObject({
+      sourceId: "src-rss-404",
+      processed: false,
+      errorClass: "permanent",
+      status: 404,
+    });
+    const info = (await reloadSource("src-rss-404")).info;
+    expect(info.lastFetchErrorClass).toBe("permanent");
+    expect(info.lastFetchErrorStatus).toBe(404);
+    expect(info.lastFetchError).not.toContain("No processor found");
+  });
+
+  test("existing RSS source with a 200 non-XML body records a processor mismatch, not noProcessor", async () => {
+    handler = (_req, res) => {
+      send(res, 200, { "Content-Type": "text/html" }, "<html>not a feed</html>");
+    };
+    const source = await createSourceWithInfo("src-rss-html", {
+      url: `${baseUrl}/feed.xml`,
+      processorPath: RSS_PROCESSOR_PATH,
+    });
+
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      source,
+      undefined,
+      { suppressFailureLog: true },
+    );
+
+    expect(outcome).toMatchObject({
+      sourceId: "src-rss-html",
+      processed: false,
+      errorClass: "unknown",
+      status: null,
+    });
+    const info = (await reloadSource("src-rss-html")).info;
+    expect(info.lastFetchErrorClass).toBe("unknown");
+    expect(info.lastFetchError).toContain("did not match source");
+    expect(info.lastFetchError).not.toContain("No processor found");
+  });
+
+  test("existing podcast source against 503 + Retry-After records the real error", async () => {
+    handler = (_req, res) => {
+      send(res, 503, { "Retry-After": "120" }, "");
+    };
+    const source = await createSourceWithInfo("src-podcast-503", {
+      url: `${baseUrl}/podcast.xml`,
+      processorPath: PODCAST_PROCESSOR_PATH,
+    });
+
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      source,
+      undefined,
+      { suppressFailureLog: true },
+    );
+
+    expect(requests).toHaveLength(1);
+    expect(outcome).toMatchObject({
+      sourceId: "src-podcast-503",
+      processed: false,
+      errorClass: "rateLimited",
+      status: 503,
+    });
+    const info = (await reloadSource("src-podcast-503")).info;
+    expect(info.lastFetchErrorClass).toBe("rateLimited");
+    expect(info.lastFetchErrorStatus).toBe(503);
+    expect(info.lastFetchError).not.toContain("No processor found");
+    expect(info.retryAfterUntil).toBeTruthy();
+  });
+
+  test("saved processor is not offered to another matching processor", async () => {
+    (globalThis as any).__fallthroughFallbackCalls = 0;
+    handler = (_req, res) => {
+      send(res, 503, { "Retry-After": "60" }, "");
+    };
+    const source = await createSourceWithInfo("src-saved-same-url", {
+      url: `${baseUrl}/same-url`,
+      processorPath: RSS_PROCESSOR_PATH,
+    });
+
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      source,
+      undefined,
+      { suppressFailureLog: true },
+    );
+
+    expect(requests).toHaveLength(1);
+    expect(outcome).toMatchObject({
+      sourceId: "src-saved-same-url",
+      processed: false,
+      errorClass: "rateLimited",
+      status: 503,
+    });
+    // 001-SameUrlFixture would have returned 3 items with no HTTP call.
+    expect(await countItems("src-saved-same-url")).toBe(0);
+    expect((globalThis as any).__fallthroughFallbackCalls || 0).toBe(0);
+  });
+
+  test("saved processor short-circuits the full detection path", async () => {
+    (globalThis as any).__fallthroughFallbackCalls = 0;
+    handler = (_req, res) => {
+      send(res, 503, { "Retry-After": "60" }, "");
+    };
+    const source = await createSourceWithInfo("src-saved-fallthrough", {
+      url: `${baseUrl}/fallthrough`,
+      processorPath: RSS_PROCESSOR_PATH,
+    });
+
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      source,
+      undefined,
+      { suppressFailureLog: true },
+    );
+
+    expect(requests).toHaveLength(1);
+    expect(outcome).toMatchObject({
+      sourceId: "src-saved-fallthrough",
+      processed: false,
+      errorClass: "rateLimited",
+      status: 503,
+    });
+    expect((globalThis as any).__fallthroughFallbackCalls || 0).toBe(0);
+  });
+
+  test("a missing saved processor file falls back to detection and stores the real path", async () => {
+    handler = (_req, res) => {
+      send(res, 200, { "Content-Type": "application/rss+xml" }, RSS_XML);
+    };
+    const source = await createSourceWithInfo("src-missing-proc", {
+      url: `${baseUrl}/feed.xml`,
+      processorPath: "/nonexistent/999-MissingProcessor.js",
+    });
+
+    const outcome = await ProcessorsFetchSourceItems(span, source);
+
+    expect(outcome).toMatchObject({
+      sourceId: "src-missing-proc",
+      processed: true,
+      errorClass: null,
+    });
+    expect(await countItems("src-missing-proc")).toBe(2);
+    const info = (await reloadSource("src-missing-proc")).info;
+    expect(info.processorPath).toBe(RSS_PROCESSOR_PATH);
+    expect(requests).toHaveLength(1);
+  });
+});
+
+describe("ProcessorsFetchSourceItems stale error recovery (L25)", () => {
+  test("a 200 recovery clears all stale error fields", async () => {
+    let mode: "503" | "200" = "503";
+    handler = (_req, res) => {
+      if (mode === "503") {
+        return send(res, 503, { "Retry-After": "60" }, "");
+      }
+      return send(res, 200, { "Content-Type": "application/rss+xml" }, RSS_XML);
+    };
+    const source = await createSourceWithInfo("src-recover", {
+      url: `${baseUrl}/feed.xml`,
+      processorPath: RSS_PROCESSOR_PATH,
+    });
+
+    await ProcessorsFetchSourceItems(span, source, undefined, {
+      suppressFailureLog: true,
+    });
+    const failedInfo = (await reloadSource("src-recover")).info;
+    expect(failedInfo.lastFetchError).toBeTruthy();
+    expect(failedInfo.lastFetchErrorDate).toBeTruthy();
+    expect(failedInfo.lastFetchErrorStatus).toBe(503);
+    expect(failedInfo.lastFetchErrorClass).toBe("rateLimited");
+    expect(failedInfo.retryAfterUntil).toBeTruthy();
+    expect(failedInfo.fetchErrorCount).toBe(1);
+
+    mode = "200";
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      await reloadSource("src-recover"),
+      undefined,
+      { suppressFailureLog: true },
+    );
+
+    expect(outcome).toMatchObject({
+      sourceId: "src-recover",
+      processed: true,
+      errorClass: null,
+      status: null,
+    });
+    const recovered = (await reloadSource("src-recover")).info;
+    expect(recovered.lastFetchError).toBeUndefined();
+    expect(recovered.lastFetchErrorDate).toBeUndefined();
+    expect(recovered.lastFetchErrorStatus).toBeUndefined();
+    expect(recovered.lastFetchErrorClass).toBeUndefined();
+    expect(recovered.fetchErrorCount).toBe(0);
+    expect(recovered.retryAfterUntil).toBeUndefined();
+    expect(recovered.dateFetched).toBeTruthy();
+    expect(recovered.lastItemDate).toBeTruthy();
+    expect(await countItems("src-recover")).toBe(2);
+  });
+
+  test("a 304 after an error clears all stale error fields", async () => {
+    let mode: "200" | "503" | "304" = "200";
+    handler = (req, res) => {
+      if (mode === "503") {
+        return send(res, 503, { "Retry-After": "60" }, "");
+      }
+      if (mode === "304") {
+        if (req.headers["if-none-match"] === '"v1"') {
+          return send(res, 304, { ETag: '"v1"' });
+        }
+        return send(res, 500, {}, "");
+      }
+      return send(
+        res,
+        200,
+        { "Content-Type": "application/rss+xml", ETag: '"v1"' },
+        RSS_XML,
+      );
+    };
+    const source = await createSourceWithInfo("src-recover-304", {
+      url: `${baseUrl}/feed.xml`,
+      processorPath: RSS_PROCESSOR_PATH,
+    });
+
+    await ProcessorsFetchSourceItems(span, source, undefined, {
+      suppressFailureLog: true,
+    });
+    const initial = (await reloadSource("src-recover-304")).info;
+    expect(initial.fetchErrorCount).toBe(0);
+
+    mode = "503";
+    await ProcessorsFetchSourceItems(span, await reloadSource("src-recover-304"), undefined, {
+      suppressFailureLog: true,
+    });
+    const failedInfo = (await reloadSource("src-recover-304")).info;
+    expect(failedInfo.lastFetchError).toBeTruthy();
+    expect(failedInfo.lastFetchErrorDate).toBeTruthy();
+    expect(failedInfo.lastFetchErrorStatus).toBe(503);
+    expect(failedInfo.lastFetchErrorClass).toBe("rateLimited");
+    expect(failedInfo.retryAfterUntil).toBeTruthy();
+
+    mode = "304";
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      await reloadSource("src-recover-304"),
+      undefined,
+      { suppressFailureLog: true },
+    );
+
+    expect(outcome).toMatchObject({
+      sourceId: "src-recover-304",
+      processed: true,
+      errorClass: null,
+      status: null,
+    });
+    const recovered = (await reloadSource("src-recover-304")).info;
+    expect(recovered.lastFetchError).toBeUndefined();
+    expect(recovered.lastFetchErrorDate).toBeUndefined();
+    expect(recovered.lastFetchErrorStatus).toBeUndefined();
+    expect(recovered.lastFetchErrorClass).toBeUndefined();
+    expect(recovered.fetchErrorCount).toBe(0);
+    expect(recovered.retryAfterUntil).toBeUndefined();
+    expect(recovered.dateFetched).toBeTruthy();
+    expect(await countItems("src-recover-304")).toBe(2);
+  });
+});
+
+describe("ProcessorsFetchSourceItems URL edit baseline reset (M24)", () => {
+  test("resets the item baseline on URL edit and keeps dedupe afterwards", async () => {
+    handler = (req, res) => {
+      if (req.url === "/old-feed.xml") {
+        return send(res, 200, { "Content-Type": "application/rss+xml" }, OLD_FEED_XML);
+      }
+      if (req.url === "/new-feed.xml") {
+        return send(res, 200, { "Content-Type": "application/rss+xml" }, NEW_FEED_XML);
+      }
+      return send(res, 404, {});
+    };
+    const oldUrl = `${baseUrl}/old-feed.xml`;
+    const newUrl = `${baseUrl}/new-feed.xml`;
+    await createSource("src-url-edit", oldUrl);
+
+    await ProcessorsFetchSourceItems(span, await reloadSource("src-url-edit"));
+    expect(await countItems("src-url-edit")).toBe(1);
+    const beforeEdit = (await reloadSource("src-url-edit")).info;
+    expect(beforeEdit.itemsBaselineUrl).toBe(oldUrl);
+    expect(beforeEdit.itemsBaselineDate).toBeTruthy();
+
+    // Simulate the URL edit performed by SourcesIdRoutes.
+    const edited = await reloadSource("src-url-edit");
+    edited.info.url = newUrl;
+    edited.info.itemsBaselineUrl = newUrl;
+    edited.info.processorPath = undefined;
+    edited.info.lastItemDate = undefined;
+    edited.info.itemsBaselineDate = undefined;
+    await DbUtilsExecSQL(
+      span,
+      "UPDATE sources SET info = ? WHERE id = ?",
+      [JSON.stringify(edited.info), "src-url-edit"],
+    );
+
+    const outcome = await ProcessorsFetchSourceItems(
+      span,
+      await reloadSource("src-url-edit"),
+    );
+    expect(outcome).toMatchObject({ processed: true });
+    expect(await countItems("src-url-edit")).toBe(3);
+    const afterNewFetch = (await reloadSource("src-url-edit")).info;
+    expect(afterNewFetch.itemsBaselineUrl).toBe(newUrl);
+    expect(new Date(afterNewFetch.itemsBaselineDate).toISOString()).toBe(
+      "2025-01-02T12:00:00.000Z",
+    );
+
+    await ProcessorsFetchSourceItems(
+      span,
+      await reloadSource("src-url-edit"),
+    );
+    expect(await countItems("src-url-edit")).toBe(3);
+    const afterSecondFetch = (await reloadSource("src-url-edit")).info;
+    expect(afterSecondFetch.itemsBaselineUrl).toBe(newUrl);
+    expect(new Date(afterSecondFetch.itemsBaselineDate).toISOString()).toBe(
+      "2025-01-02T12:00:00.000Z",
+    );
+
+    const titles = (
+      await DbUtilsQuerySQL(
+        span,
+        "SELECT title FROM sources_items WHERE sourceId = ? ORDER BY title",
+        ["src-url-edit"],
+      )
+    ).map((row: any) => row.title);
+    expect(titles).toEqual(["New Item A", "New Item B", "Old Item"]);
   });
 });

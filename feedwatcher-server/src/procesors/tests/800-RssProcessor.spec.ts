@@ -135,7 +135,7 @@ describe("RSS processor shared fetch context", () => {
     expect(axios.get).toHaveBeenCalledTimes(1);
   });
 
-  test("a 304 makes test return null and fetchLatest reject as not modified", async () => {
+  test("a 304 makes test and fetchLatest reject as not modified", async () => {
     jest.mocked(axios.get).mockResolvedValue({
       status: 304,
       headers: { etag: '"v1"' },
@@ -151,10 +151,56 @@ describe("RSS processor shared fetch context", () => {
       },
     });
 
-    await expect(processor.test(source, context)).resolves.toBeNull();
+    await expect(processor.test(source, context)).rejects.toMatchObject({
+      name: "FeedNotModifiedError",
+    });
     await expect(
       processor.fetchLatest(source, null, context)
     ).rejects.toMatchObject({ name: "FeedNotModifiedError" });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  test("test propagates HTTP status and Retry-After errors", async () => {
+    jest.mocked(axios.get).mockResolvedValue({
+      status: 503,
+      headers: { "retry-after": "120" },
+      data: "",
+    } as any);
+    const source = new Source();
+    source.info = { url: "https://example.com/feed" };
+
+    await expect(processor.test(source)).rejects.toMatchObject({
+      name: "SsrfHttpError",
+      statusCode: 502,
+      response: { status: 503, headers: { "retry-after": "120" } },
+    });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  test("test propagates network errors", async () => {
+    jest.mocked(axios.get).mockRejectedValue(
+      Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })
+    );
+    const source = new Source();
+    source.info = { url: "https://example.com/feed" };
+
+    await expect(processor.test(source)).rejects.toMatchObject({
+      name: "SsrfHttpError",
+      statusCode: 502,
+      code: "ECONNRESET",
+    });
+  });
+
+  test("test returns null when the response body is not parseable XML", async () => {
+    jest.mocked(axios.get).mockResolvedValue({
+      status: 200,
+      headers: { "content-type": "application/rss+xml" },
+      data: "<html>not a feed</html>",
+    } as any);
+    const source = new Source();
+    source.info = { url: "https://example.com/feed" };
+
+    await expect(processor.test(source)).resolves.toBeNull();
     expect(axios.get).toHaveBeenCalledTimes(1);
   });
 });
@@ -170,22 +216,24 @@ describe("RSS processor SSRF protection", () => {
     "http://169.254.169.254/latest/meta-data/",
     "http://[::1]/feed",
     "file:///etc/passwd",
-  ])("does not fetch %s (test returns null)", async (url) => {
+  ])("does not fetch %s (test rejects)", async (url) => {
     const source = new Source();
     source.info = { url };
 
-    await expect(processor.test(source)).resolves.toBeNull();
+    await expect(processor.test(source)).rejects.toMatchObject({
+      name: "SsrfHttpError",
+    });
     expect(axios.get).not.toHaveBeenCalled();
   });
 
-  test("does not fetch a private hostname and rejects fetchLatest", async () => {
+  test("does not fetch a private hostname and rejects test and fetchLatest", async () => {
     jest
       .mocked(dns.promises.lookup)
       .mockResolvedValue([{ address: "10.0.0.5", family: 4 }] as any);
     const source = new Source();
     source.info = { url: "http://internal.example/feed" };
 
-    await expect(processor.test(source)).resolves.toBeNull();
+    await expect(processor.test(source)).rejects.toThrow("URL not allowed");
     await expect(processor.fetchLatest(source, null)).rejects.toThrow(
       "URL not allowed"
     );

@@ -13,11 +13,11 @@ const FEED_XML = `<?xml version="1.0" encoding="UTF-8"?>
   <link rel="alternate" href="https://www.youtube.com/channel/${CHANNEL_ID}"/>
   <link rel="self" href="${FEED_URL}"/>
   <entry>
-    <id>yt:video:abc123VIDEoid</id>
+    <id>yt:video:abc123VIDEo</id>
     <title>Test video title</title>
-    <link rel="alternate" href="https://www.youtube.com/watch?v=abc123VIDEoid"/>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=abc123VIDEo"/>
     <published>2026-09-01T10:00:00+00:00</published>
-    <media:thumbnail url="https://i.ytimg.com/vi/abc123VIDEoid/hqdefault.jpg" width="480" height="360"/>
+    <media:thumbnail url="https://i.ytimg.com/vi/abc123VIDEo/hqdefault.jpg" width="480" height="360"/>
   </entry>
 </feed>`;
 
@@ -456,11 +456,11 @@ describe("YouTube processor: fetchLatest", () => {
     expect(sourceItems.length).toBe(1);
     const firstItem = sourceItems[0];
     expect(firstItem.title).toBe("Test video title");
-    expect(firstItem.url).toBe("https://www.youtube.com/watch?v=abc123VIDEoid");
+    expect(firstItem.url).toBe("https://www.youtube.com/watch?v=abc123VIDEo");
     expect(firstItem.datePublished).toBeInstanceOf(Date);
     expect(firstItem.datePublished.getTime()).not.toBeNaN();
     expect(firstItem.thumbnail).toMatch(/^https?:\/\/.+/);
-    expect(firstItem.content).toContain("/embed/abc123VIDEoid/");
+    expect(firstItem.content).toContain("/embed/abc123VIDEo/");
   });
 
   test("Marks shorts items", async () => {
@@ -475,11 +475,11 @@ describe("YouTube processor: fetchLatest", () => {
     const duplicateFeedXml = FEED_XML.replace(
       "</feed>",
       `<entry>
-    <id>yt:video:abc123VIDEoid</id>
+    <id>yt:video:abc123VIDEo</id>
     <title>Test video title</title>
-    <link rel="alternate" href="https://www.youtube.com/watch?v=abc123VIDEoid"/>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=abc123VIDEo"/>
     <published>2026-09-01T10:00:00+00:00</published>
-    <media:thumbnail url="https://i.ytimg.com/vi/abc123VIDEoid/hqdefault.jpg" width="480" height="360"/>
+    <media:thumbnail url="https://i.ytimg.com/vi/abc123VIDEo/hqdefault.jpg" width="480" height="360"/>
   </entry></feed>`
     );
     let shortsProbeCount = 0;
@@ -803,12 +803,13 @@ describe("YouTube processor: shorts probing concurrency and cancellation", () =>
   function feedXmlWithVideos(count: number): string {
     const entries = [];
     for (let index = 0; index < count; index++) {
+      const videoId = `vid${String(index).padStart(8, "0")}`;
       entries.push(`<entry>
-    <id>yt:video:vid${index}</id>
+    <id>yt:video:${videoId}</id>
     <title>Video ${index}</title>
-    <link rel="alternate" href="https://www.youtube.com/watch?v=vid${index}"/>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=${videoId}"/>
     <published>2026-09-01T10:00:00+00:00</published>
-    <media:thumbnail url="https://i.ytimg.com/vi/vid${index}/hqdefault.jpg" width="480" height="360"/>
+    <media:thumbnail url="https://i.ytimg.com/vi/${videoId}/hqdefault.jpg" width="480" height="360"/>
   </entry>`);
     }
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -934,4 +935,78 @@ describe("YouTube processor: live e2e (skipped gracefully when offline)", () => 
     expect(firstItem.thumbnail).toMatch(/^https?:\/\/.+/);
     expect(firstItem.content).toContain("https://www.youtube.com/embed/");
   }, 20000);
+});
+
+describe("YouTube processor: malformed feed entries", () => {
+  const MALFORMED_FEED_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <title>Malformed Feed</title>
+  <id>yt:channel:${CHANNEL_ID}</id>
+  <link rel="alternate" href="https://www.youtube.com/channel/${CHANNEL_ID}"/>
+  <link rel="self" href="${FEED_URL}"/>
+  <entry>
+    <id>yt:video:abc123VIDEo</id>
+    <title>Valid id unsafe link</title>
+    <link rel="alternate" href="javascript:alert(1)"/>
+    <published>2026-09-01T10:00:00+00:00</published>
+  </entry>
+  <entry>
+    <id>yt:video:short</id>
+    <title>Short id</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=short"/>
+    <published>2026-09-01T09:00:00+00:00</published>
+    <media:thumbnail url="https://i.ytimg.com/vi/short/hqdefault.jpg"/>
+  </entry>
+  <entry>
+    <id>not-a-video-id</id>
+    <title>Missing video id</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=missing"/>
+    <published>2026-09-01T08:00:00+00:00</published>
+  </entry>
+  <entry>
+    <id>yt:video:abc$%^badid</id>
+    <title>Invalid characters</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=invalid"/>
+    <published>2026-09-01T07:00:00+00:00</published>
+  </entry>
+</feed>`;
+
+  test("handles missing thumbnails, unsafe links and invalid video ids without probing them", async () => {
+    const shortUrls: string[] = [];
+    jest
+      .spyOn(axios, "get")
+      .mockImplementation(async (url: string): Promise<AxiosResponse> => {
+        if (url.startsWith("https://www.youtube.com/feeds/videos.xml")) {
+          return reply(MALFORMED_FEED_XML);
+        }
+        if (url.startsWith("https://www.youtube.com/shorts/")) {
+          shortUrls.push(url);
+          return reply("<html></html>", 302);
+        }
+        return reply("");
+      });
+    const source = newSource("https://www.youtube.com/@riskreversalmedia");
+    source.info.channelId = CHANNEL_ID;
+
+    const sourceItems = await processor.fetchLatest(source, null);
+
+    expect(sourceItems).toHaveLength(4);
+    const byTitle: Record<string, any> = Object.fromEntries(
+      sourceItems.map((item: any) => [item.title, item])
+    );
+
+    const valid = byTitle["Valid id unsafe link"];
+    expect(valid.url).toBe("");
+    expect(valid.thumbnail).toBeNull();
+    expect(valid.content).toContain("/embed/abc123VIDEo/");
+
+    expect(byTitle["Short id"].content).not.toContain("/embed/");
+    expect(byTitle["Missing video id"].content).not.toContain("/embed/");
+    expect(byTitle["Invalid characters"].content).not.toContain("/embed/");
+
+    expect(shortUrls).toEqual(["https://www.youtube.com/shorts/abc123VIDEo"]);
+    for (const item of sourceItems) {
+      expect(item.title).not.toContain("(#shorts)");
+    }
+  });
 });
