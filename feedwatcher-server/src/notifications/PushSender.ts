@@ -93,13 +93,15 @@ export async function PushSenderInit(
       enabled = true;
       publicKey = publicKeyToUse;
     });
+    logger.info(`Push notifications ${enabled ? "enabled" : "disabled"}`);
   } catch (err) {
     enabled = false;
     publicKey = "";
     logger.error(`Push notifications disabled: ${err.message}`, err, span);
+    logger.info(`Push notifications ${enabled ? "enabled" : "disabled"}`);
+  } finally {
+    span.end();
   }
-  logger.info(`Push notifications ${enabled ? "enabled" : "disabled"}`);
-  span.end();
 }
 
 export function PushSenderIsEnabled(): boolean {
@@ -113,16 +115,22 @@ export function PushSenderGetPublicKey(): string {
 // Sends a payload to every subscription of a user. Best effort: expired
 // endpoints (404/410) are pruned, any other per-subscription failure is
 // logged and skipped; this function never throws.
+export interface PushSenderResult {
+  sent: number;
+  failed: number;
+}
+
 export async function PushSenderSendToUser(
   context: Span,
   userId: string,
   payload: any
-): Promise<number> {
+): Promise<PushSenderResult> {
   if (!enabled) {
-    return 0;
+    return { sent: 0, failed: 0 };
   }
   const span = OTelTracer().startSpan("PushSenderSendToUser", context);
   let sent = 0;
+  let failed = 0;
   try {
     const subscriptions = await PushSubscriptionsDataListForUser(span, userId);
     for (const subscription of subscriptions) {
@@ -151,6 +159,7 @@ export async function PushSenderSendToUser(
           await PushSubscriptionsDataDelete(span, userId, subscription.endpoint);
           logger.info(`Removed expired push subscription for user ${userId}`);
         } else {
+          failed++;
           logger.warn(`Push send failed for user ${userId}: ${err.message}`);
         }
       } finally {
@@ -158,8 +167,10 @@ export async function PushSenderSendToUser(
       }
     }
   } catch (err) {
+    failed++;
     logger.error(`Push send failed for user ${userId}`, err, span);
+  } finally {
+    span.end();
   }
-  span.end();
-  return sent;
+  return { sent, failed };
 }

@@ -1,3 +1,5 @@
+import { normalizeLabels } from "../utils-std-ts/Labels";
+
 export interface UserNotificationSettings {
   digest: boolean;
   newItems: "off" | "all" | "labels";
@@ -27,21 +29,12 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
 };
 
 const SUMMARY_PROMPT_MAX_CHARS = 5000;
-export const LABELS_MAX_COUNT = 50;
-export const LABEL_MAX_CHARS = 200;
+export {
+  LABEL_MAX_CHARS,
+  LABELS_MAX_COUNT,
+} from "../utils-std-ts/Labels";
 const IGNORED_FEED_IDS_MAX_COUNT = 200;
 const FEED_ID_MAX_CHARS = 128;
-
-function normalizeLabel(label: any): string | null {
-  if (typeof label !== "string") {
-    return null;
-  }
-  const trimmed = label.trim();
-  if (trimmed.length === 0 || trimmed.length > LABEL_MAX_CHARS) {
-    return null;
-  }
-  return trimmed;
-}
 
 function normalizeIgnoredFeedIds(input: any): string[] {
   const feedIds: string[] = [];
@@ -92,17 +85,9 @@ export function UserSettingsFromJson(json: any): UserSettings {
       settings.notifications.newItems = notifications.newItems;
     }
     if (Array.isArray(notifications.newItemsLabels)) {
-      const labels: string[] = [];
-      for (const label of notifications.newItemsLabels) {
-        const normalized = normalizeLabel(label);
-        if (normalized !== null && !labels.includes(normalized)) {
-          labels.push(normalized);
-        }
-        if (labels.length >= LABELS_MAX_COUNT) {
-          break;
-        }
-      }
-      settings.notifications.newItemsLabels = labels;
+      settings.notifications.newItemsLabels = normalizeLabels(
+        notifications.newItemsLabels,
+      );
     }
   }
   if (typeof json.summaryPrompt === "string") {

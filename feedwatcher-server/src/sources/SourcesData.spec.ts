@@ -1,4 +1,4 @@
-import { DbUtilsQuerySQL } from "@devopsplaybook.io/common-utils";
+import { DbUtilsExecSQL, DbUtilsQuerySQL } from "@devopsplaybook.io/common-utils";
 import {
   SourcesDataInvalidateUserCache,
   SourcesDataResetCountsForTests,
@@ -19,6 +19,7 @@ jest.mock("../OTelContext", () => ({
 
 jest.mock("@devopsplaybook.io/common-utils", () => ({
   ...jest.requireActual("@devopsplaybook.io/common-utils"),
+  DbUtilsExecSQL: jest.fn(),
   DbUtilsQuerySQL: jest.fn(),
 }));
 
@@ -27,6 +28,7 @@ describe("SourcesDataInvalidateUserCache (M5)", () => {
     jest.clearAllMocks();
     SourcesDataResetCountsForTests();
     jest.mocked(DbUtilsQuerySQL).mockResolvedValue([]);
+    jest.mocked(DbUtilsExecSQL).mockResolvedValue(undefined as any);
   });
 
   test("coalesces 50 rapid invalidations into at most 2 aggregate refreshes", async () => {
@@ -84,5 +86,13 @@ describe("SourcesDataInvalidateUserCache (M5)", () => {
     expect(jest.mocked(DbUtilsQuerySQL).mock.calls.length).toBe(
       callsAfterWarmup + 3
     );
+  });
+
+  test("deleting a source that no longer exists does not throw (L28)", async () => {
+    const { SourcesDataDelete } = await import("./SourcesData");
+
+    await expect(
+      SourcesDataDelete({} as any, "missing-source"),
+    ).resolves.toBeUndefined();
   });
 });

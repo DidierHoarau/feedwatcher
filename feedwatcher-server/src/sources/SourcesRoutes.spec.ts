@@ -145,6 +145,18 @@ describe("SourcesRoutes", () => {
     );
   });
 
+  test("rejects an empty body on POST / with 400 (M7)", async () => {
+    const response = await fastify.inject({ method: "POST", url: "/" });
+    expect(response.statusCode).toBe(400);
+    expect(SourcesDataAdd).not.toHaveBeenCalled();
+  });
+
+  test("rejects an empty body on POST /preview with 400 (M7)", async () => {
+    const response = await fastify.inject({ method: "POST", url: "/preview" });
+    expect(response.statusCode).toBe(400);
+    expect(ProcessorsPreviewSource).not.toHaveBeenCalled();
+  });
+
   test("rejects a source with no url with 400", async () => {
     const response = await fastify.inject({
       method: "POST",

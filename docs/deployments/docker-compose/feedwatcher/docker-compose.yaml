@@ -1,8 +1,5 @@
-# https://hub.docker.com/r/otel/opentelemetry-collector-contrib/tags#!
-version: "3"
-
 services:
-  otel:
+  feedwatcher:
     image: didierhoarau/feedwatcher
     ports:
       - 8080:8080

@@ -129,6 +129,24 @@ describe("newsletterRedactUrl", () => {
       "https://host/rss/.hidden"
     );
   });
+
+  test("strips only the last dotted suffix so dotted feed ids stay readable (L28)", () => {
+    expect(
+      newsletterRedactUrl("https://newsletter.example/rss/tech.daily.secret")
+    ).toBe("https://newsletter.example/rss/tech.daily");
+    expect(
+      newsletterRedactUrl("https://newsletter.example/rss/tech.daily.secret?utm=1")
+    ).toBe("https://newsletter.example/rss/tech.daily?utm=1");
+    expect(newsletterRedactUrl("https://host/rss/tech.daily")).toBe(
+      "https://host/rss/tech"
+    );
+  });
+
+  test("leaves a trailing dot unchanged like the parser (L28)", () => {
+    expect(newsletterRedactUrl("https://host/rss/tech.")).toBe(
+      "https://host/rss/tech."
+    );
+  });
 });
 
 describe("newsletterRedactText", () => {
@@ -145,6 +163,21 @@ describe("newsletterRedactText", () => {
       "Failed to fetch URL (HTTP 404)"
     );
     expect(newsletterRedactText("")).toBe("");
+  });
+
+  test("strips only the last dotted suffix in text (L28)", () => {
+    expect(
+      newsletterRedactText("Failed https://h/rss/tech.daily.secret now")
+    ).toBe("Failed https://h/rss/tech.daily now");
+  });
+
+  test("leaves leading and trailing dots in text segments unchanged (L28)", () => {
+    expect(newsletterRedactText("see /rss/.hidden now")).toBe(
+      "see /rss/.hidden now"
+    );
+    expect(newsletterRedactText("see /rss/tech. now")).toBe(
+      "see /rss/tech. now"
+    );
   });
 });
 

@@ -345,6 +345,34 @@ describe("SearchItemsData filters", () => {
     ]);
   });
 
+  test("escapes LIKE wildcards in a label listing", async () => {
+    const date = new Date("2026-10-01T12:00:00.000Z");
+    await seedSource("src-exact", "user-1", 1, date, "exact");
+    await seedSource("src-child", "user-1", 1, date, "child");
+    await seedSource("src-other", "user-1", 1, date, "other");
+    const addLabel = async (id: string, sourceId: string, name: string) =>
+      DbUtilsExecSQL(
+        span,
+        "INSERT INTO sources_labels (id, sourceId, name, info) VALUES (?, ?, ?, ?)",
+        [id, sourceId, name, "{}"],
+      );
+    await addLabel("sl-exact", "src-exact", "100%");
+    await addLabel("sl-child", "src-child", "100%/sub");
+    await addLabel("sl-other", "src-other", "1000");
+
+    const result = await SearchItemsDataListItemsForLabel(
+      span,
+      "100%",
+      "user-1",
+      new SearchItemsOptions(),
+    );
+
+    expect(result.sourceItems.map((item) => item.id).sort()).toEqual([
+      "child-001",
+      "exact-001",
+    ]);
+  });
+
   test("filters items by tag name", async () => {
     const date = new Date("2026-10-01T12:00:00.000Z");
     await seedSource("src-1", "user-1", 2, date, "item");

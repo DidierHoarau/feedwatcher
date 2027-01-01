@@ -5,6 +5,7 @@ import { SourceItem } from "../model/SourceItem";
 import { SourceItemStatus } from "../model/SourceItemStatus";
 import { DbUtilsGetType, DbUtilsQuerySQL } from "@devopsplaybook.io/common-utils";
 import { OTelTracer } from "../OTelContext";
+import { labelLikePattern } from "../utils-std-ts/SqlLike";
 
 const PAGE_SIZE = 50;
 
@@ -20,36 +21,39 @@ export async function SearchItemsDataListForUser(
   searchOptions: SearchItemsOptions,
 ): Promise<SearchItemsResult> {
   const span = OTelTracer().startSpan("SearchItemsDataListForUser", context);
-  const fts = getFtsContext(searchOptions);
-  const { query: filterQuery, params: filterParams } =
-    buildSharedFilterQuery(searchOptions, fts);
-  const { query: cursorQuery, params: cursorParams } = getCursorQuery(
-    searchOptions,
-    fts,
-  );
-  const sourceItemsRaw = await DbUtilsQuerySQL(
-    span,
-    "SELECT DISTINCT sources_items.*, sources.name as sourceName " +
-      getSavedStateQuery() +
-      getFtsRankSelect(fts) +
-      "FROM sources_items " +
-      "JOIN sources ON sources_items.sourceId = sources.id " +
-      getSavedFromQuery(searchOptions) +
-      getFtsFromQuery(fts) +
-      "WHERE sources.userId = ? " +
-      filterQuery +
-      cursorQuery +
-      getOrderQuery(searchOptions, fts) +
-      getLimitQuery(),
-    [userId, ...filterParams, ...cursorParams],
-  );
-  const searchItemsResult = await getSearchResultsfromRaw(
-    span,
-    sourceItemsRaw,
-    userId,
-  );
-  span.end();
-  return searchItemsResult;
+  try {
+    const fts = getFtsContext(searchOptions);
+    const { query: filterQuery, params: filterParams } =
+      buildSharedFilterQuery(searchOptions, fts);
+    const { query: cursorQuery, params: cursorParams } = getCursorQuery(
+      searchOptions,
+      fts,
+    );
+    const sourceItemsRaw = await DbUtilsQuerySQL(
+      span,
+      "SELECT DISTINCT sources_items.*, sources.name as sourceName " +
+        getSavedStateQuery() +
+        getFtsRankSelect(fts) +
+        "FROM sources_items " +
+        "JOIN sources ON sources_items.sourceId = sources.id " +
+        getSavedFromQuery(searchOptions) +
+        getFtsFromQuery(fts) +
+        "WHERE sources.userId = ? " +
+        filterQuery +
+        cursorQuery +
+        getOrderQuery(searchOptions, fts) +
+        getLimitQuery(),
+      [userId, ...filterParams, ...cursorParams],
+    );
+    const searchItemsResult = await getSearchResultsfromRaw(
+      span,
+      sourceItemsRaw,
+      userId,
+    );
+    return searchItemsResult;
+  } finally {
+    span.end();
+  }
 }
 
 export async function SearchItemsDataListForSource(
@@ -59,37 +63,40 @@ export async function SearchItemsDataListForSource(
   searchOptions: SearchItemsOptions,
 ): Promise<SearchItemsResult> {
   const span = OTelTracer().startSpan("SearchItemsDataListForSource", context);
-  const fts = getFtsContext(searchOptions);
-  const { query: filterQuery, params: filterParams } =
-    buildSharedFilterQuery(searchOptions, fts);
-  const { query: cursorQuery, params: cursorParams } = getCursorQuery(
-    searchOptions,
-    fts,
-  );
-  const sourceItemsRaw = await DbUtilsQuerySQL(
-    span,
-    "SELECT DISTINCT sources_items.*, sources.name as sourceName " +
-      getSavedStateQuery() +
-      getFtsRankSelect(fts) +
-      "FROM sources_items " +
-      "JOIN sources ON sources_items.sourceId = sources.id " +
-      getSavedFromQuery(searchOptions) +
-      getFtsFromQuery(fts) +
-      "WHERE sources_items.sourceId = ? " +
-      "  AND sources.id = ? " +
-      filterQuery +
-      cursorQuery +
-      getOrderQuery(searchOptions, fts) +
-      getLimitQuery(),
-    [sourceId, sourceId, ...filterParams, ...cursorParams],
-  );
-  const searchItemsResult = await getSearchResultsfromRaw(
-    span,
-    sourceItemsRaw,
-    userId,
-  );
-  span.end();
-  return searchItemsResult;
+  try {
+    const fts = getFtsContext(searchOptions);
+    const { query: filterQuery, params: filterParams } =
+      buildSharedFilterQuery(searchOptions, fts);
+    const { query: cursorQuery, params: cursorParams } = getCursorQuery(
+      searchOptions,
+      fts,
+    );
+    const sourceItemsRaw = await DbUtilsQuerySQL(
+      span,
+      "SELECT DISTINCT sources_items.*, sources.name as sourceName " +
+        getSavedStateQuery() +
+        getFtsRankSelect(fts) +
+        "FROM sources_items " +
+        "JOIN sources ON sources_items.sourceId = sources.id " +
+        getSavedFromQuery(searchOptions) +
+        getFtsFromQuery(fts) +
+        "WHERE sources_items.sourceId = ? " +
+        "  AND sources.id = ? " +
+        filterQuery +
+        cursorQuery +
+        getOrderQuery(searchOptions, fts) +
+        getLimitQuery(),
+      [sourceId, sourceId, ...filterParams, ...cursorParams],
+    );
+    const searchItemsResult = await getSearchResultsfromRaw(
+      span,
+      sourceItemsRaw,
+      userId,
+    );
+    return searchItemsResult;
+  } finally {
+    span.end();
+  }
 }
 
 export async function SearchItemsDataListItemsForLabel(
@@ -102,50 +109,53 @@ export async function SearchItemsDataListItemsForLabel(
     "SearchItemsDataListItemsForLabel",
     context,
   );
-  const fts = getFtsContext(searchOptions);
-  const { query: filterQuery, params: filterParams } =
-    buildSharedFilterQuery(searchOptions, fts);
-  const { query: cursorQuery, params: cursorParams } = getCursorQuery(
-    searchOptions,
-    fts,
-  );
-  const sourceItemsRaw = await DbUtilsQuerySQL(
-    span,
-    "SELECT DISTINCT sources_items.*, sources.name AS sourceName " +
-      getSavedStateQuery() +
-      getFtsRankSelect(fts) +
-      "FROM sources_items " +
-      "JOIN sources ON sources_items.sourceId = sources.id " +
-      getSavedFromQuery(searchOptions) +
-      getFtsFromQuery(fts) +
-      "WHERE sources_items.sourceId IN ( " +
-      "    SELECT sources.id " +
-      "    FROM sources, sources_labels " +
-      "    WHERE sources.userId = ? " +
-      "          AND sources_labels.sourceId = sources.id " +
-      "          AND (sources_labels.name = ? OR sources_labels.name LIKE ?) " +
-      "  ) " +
-      "  AND sources.userId = ? " +
-      filterQuery +
-      cursorQuery +
-      getOrderQuery(searchOptions, fts) +
-      getLimitQuery(),
-    [
+  try {
+    const fts = getFtsContext(searchOptions);
+    const { query: filterQuery, params: filterParams } =
+      buildSharedFilterQuery(searchOptions, fts);
+    const { query: cursorQuery, params: cursorParams } = getCursorQuery(
+      searchOptions,
+      fts,
+    );
+    const sourceItemsRaw = await DbUtilsQuerySQL(
+      span,
+      "SELECT DISTINCT sources_items.*, sources.name AS sourceName " +
+        getSavedStateQuery() +
+        getFtsRankSelect(fts) +
+        "FROM sources_items " +
+        "JOIN sources ON sources_items.sourceId = sources.id " +
+        getSavedFromQuery(searchOptions) +
+        getFtsFromQuery(fts) +
+        "WHERE sources_items.sourceId IN ( " +
+        "    SELECT sources.id " +
+        "    FROM sources, sources_labels " +
+        "    WHERE sources.userId = ? " +
+        "          AND sources_labels.sourceId = sources.id " +
+        "          AND (sources_labels.name = ? OR sources_labels.name LIKE ? ESCAPE '\\') " +
+        "  ) " +
+        "  AND sources.userId = ? " +
+        filterQuery +
+        cursorQuery +
+        getOrderQuery(searchOptions, fts) +
+        getLimitQuery(),
+      [
+        userId,
+        label,
+        labelLikePattern(label),
+        userId,
+        ...filterParams,
+        ...cursorParams,
+      ],
+    );
+    const searchItemsResult = await getSearchResultsfromRaw(
+      span,
+      sourceItemsRaw,
       userId,
-      label,
-      `${label}/%`,
-      userId,
-      ...filterParams,
-      ...cursorParams,
-    ],
-  );
-  const searchItemsResult = await getSearchResultsfromRaw(
-    span,
-    sourceItemsRaw,
-    userId,
-  );
-  span.end();
-  return searchItemsResult;
+    );
+    return searchItemsResult;
+  } finally {
+    span.end();
+  }
 }
 
 // Private Functions

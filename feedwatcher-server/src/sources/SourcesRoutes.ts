@@ -14,9 +14,9 @@ import {
   ProcessorsFetchSourceItemsForUser,
   ProcessorsPreviewSource,
 } from "../procesors/Processors";
-import { AuthGetUserSession } from "../users/Auth";
+import { RequireAuthenticatedUser } from "../users/AuthRoute";
 import { SourcesDataAdd, SourcesDataListForUser } from "./SourcesData";
-import { SourceGetHealth } from "../model/SourceHealth";
+import { SourceHealthForInfo } from "./SourceHealth";
 import { ConfigGet } from "../Config";
 import { UrlSafetyError, UrlSafetyFetchText } from "../utils-std-ts/UrlSafety";
 import { NewsletterFetchOptionsForUrl } from "./NewsletterFetch";
@@ -25,6 +25,7 @@ import {
   NewsletterResolveProviderForUrl,
 } from "./NewsletterProvider";
 import { SourcesWithUserLock } from "./SourcesUserLock";
+import { rateLimitKeyGenerator } from "../utils-std-ts/RateLimit";
 
 const logger = OTelLogger().createModuleLogger("SourcesRoutes");
 
@@ -136,18 +137,13 @@ export class SourcesRoutes {
     // with a per-IP fallback, so one user cannot exhaust another's bucket.
     await fastify.register(rateLimit, {
       global: false,
-      keyGenerator: (req) => {
-        const authorization = req.headers.authorization;
-        return authorization
-          ? `token:${createHash("sha256").update(authorization).digest("hex")}`
-          : `ip:${req.ip}`;
-      },
+      keyGenerator: rateLimitKeyGenerator,
     });
 
     fastify.get("/", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const sources = await SourcesDataListForUser(
         OTelRequestSpan(req),
@@ -157,11 +153,7 @@ export class SourcesRoutes {
       return res.status(200).send({
         sources: sources.map((source) => {
           const json = source.toJson();
-          json.health = SourceGetHealth(
-            source.info,
-            config.SOURCE_STALE_THRESHOLD,
-            config.SOURCE_ERROR_THRESHOLD,
-          );
+          json.health = SourceHealthForInfo(source.info, config);
           return json;
         }),
       });
@@ -172,87 +164,98 @@ export class SourcesRoutes {
         url: string;
       };
     }
-    fastify.post<PostSource>("/", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
-      }
-      if (!req.body.url || !String(req.body.url).trim()) {
-        return res.status(400).send({ error: "Missing: url" });
-      }
-      const existingSources = await SourcesDataListForUser(
-        OTelRequestSpan(req),
-        userSession.userId,
-      );
-      const providerMeta = await NewsletterResolveProviderForUrl(req.body.url);
-      if (
-        NewsletterMatchExistingSourceByUrl(
-          existingSources,
-          req.body.url,
-          providerMeta,
-        )
-      ) {
-        return res.status(409).send({ error: "Source Already Exists" });
-      }
-      const source = new Source();
-      source.name = req.body.url;
-      source.info = { url: req.body.url };
-      if (providerMeta) {
-        source.info.provider = providerMeta.provider;
-        source.info.providerFeedId = providerMeta.providerFeedId;
-        source.info.providerUrl = providerMeta.providerUrl;
-      }
-      source.userId = userSession.userId;
-      const checkError = await ProcessorsCheckSource(
-        OTelRequestSpan(req),
-        source,
-      );
-      if (!source.info.processorPath) {
-        return res.status(400).send({
-          error: checkError
-            ? `Source Not Supported (No Processor Matching): ${checkError}`
-            : "Source Not Supported (No Processor Matching)",
-        });
-      }
-      // The duplicate pre-check above is advisory; re-check and insert under
-      // the per-user lock so two concurrent identical additions cannot both
-      // pass the check and create duplicate sources.
-      const conflicted = await SourcesWithUserLock(
-        userSession.userId,
-        async () => {
-          const freshSources = await SourcesDataListForUser(
-            OTelRequestSpan(req),
-            userSession.userId,
-          );
-          if (
-            NewsletterMatchExistingSourceByUrl(
-              freshSources,
-              req.body.url,
-              providerMeta,
-            )
-          ) {
-            return true;
-          }
-          await SourcesDataAdd(OTelRequestSpan(req), source);
-          return false;
-        },
-      );
-      if (conflicted) {
-        return res.status(409).send({ error: "Source Already Exists" });
-      }
-      ProcessorsFetchSourceItems(OTelRequestSpan(req), source).catch((err) =>
-        logger.error("Error fetching items for new source", err),
-      );
-      return res.status(201).send(source.toJson());
-    });
+    const urlBodySchema = {
+      type: "object",
+      required: ["url"],
+      properties: {
+        url: { type: "string", minLength: 1 },
+      },
+    };
+    fastify.post<PostSource>(
+      "/",
+      { schema: { body: urlBodySchema } },
+      async (req, res) => {
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
+        }
+        if (!req.body?.url || !String(req.body.url).trim()) {
+          return res.status(400).send({ error: "Missing: url" });
+        }
+        const existingSources = await SourcesDataListForUser(
+          OTelRequestSpan(req),
+          userSession.userId,
+        );
+        const providerMeta = await NewsletterResolveProviderForUrl(req.body.url);
+        if (
+          NewsletterMatchExistingSourceByUrl(
+            existingSources,
+            req.body.url,
+            providerMeta,
+          )
+        ) {
+          return res.status(409).send({ error: "Source Already Exists" });
+        }
+        const source = new Source();
+        source.name = req.body.url;
+        source.info = { url: req.body.url };
+        if (providerMeta) {
+          source.info.provider = providerMeta.provider;
+          source.info.providerFeedId = providerMeta.providerFeedId;
+          source.info.providerUrl = providerMeta.providerUrl;
+        }
+        source.userId = userSession.userId;
+        const checkError = await ProcessorsCheckSource(
+          OTelRequestSpan(req),
+          source,
+        );
+        if (!source.info.processorPath) {
+          return res.status(400).send({
+            error: checkError
+              ? `Source Not Supported (No Processor Matching): ${checkError}`
+              : "Source Not Supported (No Processor Matching)",
+          });
+        }
+        // The duplicate pre-check above is advisory; re-check and insert under
+        // the per-user lock so two concurrent identical additions cannot both
+        // pass the check and create duplicate sources.
+        const conflicted = await SourcesWithUserLock(
+          userSession.userId,
+          async () => {
+            const freshSources = await SourcesDataListForUser(
+              OTelRequestSpan(req),
+              userSession.userId,
+            );
+            if (
+              NewsletterMatchExistingSourceByUrl(
+                freshSources,
+                req.body.url,
+                providerMeta,
+              )
+            ) {
+              return true;
+            }
+            await SourcesDataAdd(OTelRequestSpan(req), source);
+            return false;
+          },
+        );
+        if (conflicted) {
+          return res.status(409).send({ error: "Source Already Exists" });
+        }
+        ProcessorsFetchSourceItems(OTelRequestSpan(req), source).catch((err) =>
+          logger.error("Error fetching items for new source", err),
+        );
+        return res.status(201).send(source.toJson());
+      },
+    );
 
     fastify.put<PostSource>(
       "/fetch",
       { config: { rateLimit: SOURCES_FETCH_RATE_LIMIT } },
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
         const span = OTelTracer().startSpan("SourcesRefreshAll");
         ProcessorsFetchSourceItemsForUser(span, userSession.userId)
@@ -271,9 +274,9 @@ export class SourcesRoutes {
       "/discover",
       { config: { rateLimit: SOURCES_DISCOVER_RATE_LIMIT } },
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
         const requestedUrl = String(req.query.url || "").trim();
         if (!requestedUrl) {
@@ -310,13 +313,13 @@ export class SourcesRoutes {
     }
     fastify.post<PostPreview>(
       "/preview",
-      { config: { rateLimit: SOURCES_PREVIEW_RATE_LIMIT } },
+      { schema: { body: urlBodySchema }, config: { rateLimit: SOURCES_PREVIEW_RATE_LIMIT } },
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
-        if (!req.body.url || !String(req.body.url).trim()) {
+        if (!req.body?.url || !String(req.body.url).trim()) {
           return res.status(400).send({ error: "Missing: url" });
         }
         // Transient source: only used to run processor detection + one fetch.
@@ -358,9 +361,9 @@ export class SourcesRoutes {
       };
     }
     fastify.get<SearchQuery>("/search", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const query = req.query.q;
       if (!query || query.trim().length === 0) {

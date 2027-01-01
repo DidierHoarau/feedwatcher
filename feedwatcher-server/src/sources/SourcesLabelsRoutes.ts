@@ -4,39 +4,35 @@ import {
   SourcesDataListCountsSavedForUser,
 } from "./SourcesData";
 import { SourceLabelsDataListForUser } from "./SourceLabelsData";
-import { AuthGetUserSession } from "../users/Auth";
+import { RequireAuthenticatedUser } from "../users/AuthRoute";
 import { OTelRequestSpan } from "../OTelContext";
-import { SourceGetHealth } from "../model/SourceHealth";
-import { ConfigGet } from "../Config";
+import { SourceHealthForInfo } from "./SourceHealth";
 
 export class SourcesLabelsRoutes {
   //
   public async getRoutes(fastify: FastifyInstance): Promise<void> {
     //
     fastify.get("/", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const sourceLabels = await SourceLabelsDataListForUser(
         OTelRequestSpan(req),
         userSession.userId
       );
-      const config = ConfigGet();
       for (const sourceLabel of sourceLabels as any[]) {
-        sourceLabel.sourceInfo.health = SourceGetHealth(
+        sourceLabel.sourceInfo.health = SourceHealthForInfo(
           sourceLabel.sourceInfo,
-          config.SOURCE_STALE_THRESHOLD,
-          config.SOURCE_ERROR_THRESHOLD,
         );
       }
       return res.status(200).send({ sourceLabels });
     });
 
     fastify.get("/counts/unread", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const counts = await SourcesDataListCountsForUser(
         OTelRequestSpan(req),
@@ -46,9 +42,9 @@ export class SourcesLabelsRoutes {
     });
 
     fastify.get("/counts/saved", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const counts = await SourcesDataListCountsSavedForUser(
         OTelRequestSpan(req),

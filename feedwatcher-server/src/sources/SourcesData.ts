@@ -160,21 +160,27 @@ export async function SourcesDataDelete(
   sourceId: string,
 ): Promise<void> {
   const span = OTelTracer().startSpan("SourcesDataDelete", context);
-  const source = await SourcesDataGet(span, sourceId);
-  await DbUtilsExecSQL(span, "DELETE FROM sources WHERE id = ?", [sourceId]);
-  await DbUtilsExecSQL(
-    span,
-    "DELETE FROM sources_items WHERE sourceId = ?",
-    [sourceId],
-  );
-  await DbUtilsExecSQL(
-    span,
-    "DELETE FROM sources_labels WHERE sourceId = ?",
-    [sourceId],
-  );
-  await SourcesFetchStateDataDelete(span, sourceId);
-  SourcesDataInvalidateUserCache(span, source.userId);
-  span.end();
+  try {
+    const source = await SourcesDataGet(span, sourceId);
+    await DbUtilsExecSQL(span, "DELETE FROM sources WHERE id = ?", [sourceId]);
+    await DbUtilsExecSQL(
+      span,
+      "DELETE FROM sources_items WHERE sourceId = ?",
+      [sourceId],
+    );
+    await DbUtilsExecSQL(
+      span,
+      "DELETE FROM sources_labels WHERE sourceId = ?",
+      [sourceId],
+    );
+    await SourcesFetchStateDataDelete(span, sourceId);
+    // The source may already have been deleted: nothing to invalidate then.
+    if (source) {
+      SourcesDataInvalidateUserCache(span, source.userId);
+    }
+  } finally {
+    span.end();
+  }
 }
 
 export async function SourcesDataInvalidateUserCache(

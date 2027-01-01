@@ -137,12 +137,31 @@ describe("ItemTagsData", () => {
     expect(await ItemTagsDataListForUser(span, "user-2")).toEqual([]);
   });
 
-  test("cannot tag an item the user does not own", async () => {
+  test("cannot tag an item the user does not own (M8)", async () => {
     await seedItem("item-1", "src-1", "user-1");
 
-    await ItemTagsDataSetForItem(span, "item-1", "user-2", ["hijack"]);
+    expect(
+      await ItemTagsDataSetForItem(span, "item-1", "user-2", ["hijack"]),
+    ).toBe(false);
     expect(await ItemTagsDataGetForItem(span, "item-1", "user-2")).toEqual([]);
     expect(await ItemTagsDataGetForItem(span, "item-1", "user-1")).toEqual([]);
+  });
+
+  test("rolls back the replacement when a tag insert fails (M8)", async () => {
+    await seedItem("item-1", "src-1", "user-1");
+    await ItemTagsDataSetForItem(span, "item-1", "user-1", ["news"]);
+    const db = DbUtilsGetDatabase();
+    db.exec(
+      "CREATE TRIGGER fail_boom BEFORE INSERT ON sources_items_tags " +
+        "WHEN NEW.name = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END",
+    );
+
+    await expect(
+      ItemTagsDataSetForItem(span, "item-1", "user-1", ["tech", "boom"]),
+    ).rejects.toThrow("boom");
+    expect(await ItemTagsDataGetForItem(span, "item-1", "user-1")).toEqual([
+      "news",
+    ]);
   });
 
   test("deleting an item cascades to its tags", async () => {

@@ -14,7 +14,6 @@ import { Config } from "../Config";
 import { OTelLogger, OTelSetTracer, OTelTracer } from "../OTelContext";
 import {
   PodcastPlaybackDataGetForItem,
-  PodcastPlaybackDataListForItems,
   PodcastPlaybackDataSetForItem,
 } from "./PodcastPlaybackData";
 import { SourceItemsDataCleanupOrphans } from "./SourceItemsData";
@@ -91,8 +90,12 @@ describe("PodcastPlaybackData", () => {
   test("setting again updates the same row (upsert)", async () => {
     await seedItem("item-1", "src-1", "user-1");
 
-    await PodcastPlaybackDataSetForItem(span, "item-1", "user-1", 60, 3600);
-    await PodcastPlaybackDataSetForItem(span, "item-1", "user-1", 120, 3600);
+    expect(
+      await PodcastPlaybackDataSetForItem(span, "item-1", "user-1", 60, 3600),
+    ).toBe(true);
+    expect(
+      await PodcastPlaybackDataSetForItem(span, "item-1", "user-1", 120, 3600),
+    ).toBe(true);
 
     const rows = await DbUtilsQuerySQL(
       span,
@@ -128,10 +131,12 @@ describe("PodcastPlaybackData", () => {
     ).toBeNull();
   });
 
-  test("cannot save a position for an item the user does not own", async () => {
+  test("cannot save a position for an item the user does not own (M8)", async () => {
     await seedItem("item-1", "src-1", "user-1");
 
-    await PodcastPlaybackDataSetForItem(span, "item-1", "user-2", 60, 3600);
+    expect(
+      await PodcastPlaybackDataSetForItem(span, "item-1", "user-2", 60, 3600),
+    ).toBe(false);
     expect(
       await PodcastPlaybackDataGetForItem(span, "item-1", "user-2"),
     ).toBeNull();
@@ -140,34 +145,26 @@ describe("PodcastPlaybackData", () => {
     ).toBeNull();
   });
 
-  test("list for items returns positions for the requested page only", async () => {
+  test("concurrent saves for the same item produce one row without errors (M8)", async () => {
     await seedItem("item-1", "src-1", "user-1");
-    await seedItem("item-2", "src-1", "user-1");
-    await seedItem("item-3", "src-1", "user-1");
 
-    await PodcastPlaybackDataSetForItem(span, "item-1", "user-1", 30, 3600);
-    await PodcastPlaybackDataSetForItem(span, "item-3", "user-1", 90, 3600);
-
-    const playback = await PodcastPlaybackDataListForItems(span, "user-1", [
-      "item-1",
-      "item-2",
-      "item-3",
+    const results = await Promise.all([
+      PodcastPlaybackDataSetForItem(span, "item-1", "user-1", 60, 3600),
+      PodcastPlaybackDataSetForItem(span, "item-1", "user-1", 120, 3600),
     ]);
-    expect(playback.size).toBe(2);
-    expect(playback.get("item-1")).toEqual({
-      positionSeconds: 30,
-      durationSeconds: 3600,
-    });
-    expect(playback.get("item-3")).toEqual({
-      positionSeconds: 90,
-      durationSeconds: 3600,
-    });
-    expect(playback.has("item-2")).toBe(false);
-  });
-
-  test("list for items returns an empty map for an empty page", async () => {
-    const playback = await PodcastPlaybackDataListForItems(span, "user-1", []);
-    expect(playback.size).toBe(0);
+    expect(results).toEqual([true, true]);
+    const rows = await DbUtilsQuerySQL(
+      span,
+      "SELECT COUNT(*) as count FROM podcast_playback WHERE itemId = ? AND userId = ?",
+      ["item-1", "user-1"],
+    );
+    expect(rows[0].count).toBe(1);
+    const playback = await PodcastPlaybackDataGetForItem(
+      span,
+      "item-1",
+      "user-1",
+    );
+    expect([60, 120]).toContain(playback!.positionSeconds);
   });
 
   test("orphan cleanup removes playback rows of deleted items", async () => {

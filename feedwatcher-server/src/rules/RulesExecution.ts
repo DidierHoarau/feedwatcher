@@ -4,6 +4,7 @@ import { SearchItemsOptions } from "../model/SearchItemsOptions";
 import { DbUtilsExecSQL } from "@devopsplaybook.io/common-utils";
 import { OTelLogger, OTelTracer } from "../OTelContext";
 import { SourcesDataInvalidateUserCache } from "../sources/SourcesData";
+import { labelLikePattern } from "../utils-std-ts/SqlLike";
 
 const logger = OTelLogger().createModuleLogger("RulesExecution");
 
@@ -90,6 +91,7 @@ async function executeRuleInfo(
         didExecute = true;
         await execRuleForSource(context, action, ruleInfo.sourceId, userId, {
           maxDate,
+          pattern: rulePattern.pattern,
         });
       }
     }
@@ -112,15 +114,18 @@ async function execRuleForUser(
   searchOptions: SearchItemsOptions,
 ): Promise<void> {
   const span = OTelTracer().startSpan("execRuleForUser", context);
-  const filters = getFilters(searchOptions);
-  await DbUtilsExecSQL(
-    span,
-    getRuleActionSql(action) +
-      "WHERE sources_items.sourceId IN ( SELECT id FROM sources WHERE userId = ? ) " +
-      filters.query,
-    [userId, ...filters.params],
-  );
-  span.end();
+  try {
+    const filters = getFilters(searchOptions);
+    await DbUtilsExecSQL(
+      span,
+      getRuleActionSql(action) +
+        "WHERE sources_items.sourceId IN ( SELECT id FROM sources WHERE userId = ? ) " +
+        filters.query,
+      [userId, ...filters.params],
+    );
+  } finally {
+    span.end();
+  }
 }
 
 async function execRuleForSource(
@@ -131,16 +136,19 @@ async function execRuleForSource(
   searchOptions: SearchItemsOptions,
 ): Promise<void> {
   const span = OTelTracer().startSpan("execRuleForSource", context);
-  const filters = getFilters(searchOptions);
-  await DbUtilsExecSQL(
-    span,
-    getRuleActionSql(action) +
-      "WHERE sources_items.sourceId = ? " +
-      "  AND sources_items.sourceId IN ( SELECT id FROM sources WHERE userId = ? ) " +
-      filters.query,
-    [sourceId, userId, ...filters.params],
-  );
-  span.end();
+  try {
+    const filters = getFilters(searchOptions);
+    await DbUtilsExecSQL(
+      span,
+      getRuleActionSql(action) +
+        "WHERE sources_items.sourceId = ? " +
+        "  AND sources_items.sourceId IN ( SELECT id FROM sources WHERE userId = ? ) " +
+        filters.query,
+      [sourceId, userId, ...filters.params],
+    );
+  } finally {
+    span.end();
+  }
 }
 
 async function execRuleForLabel(
@@ -151,21 +159,24 @@ async function execRuleForLabel(
   searchOptions: SearchItemsOptions,
 ): Promise<void> {
   const span = OTelTracer().startSpan("execRuleForLabel", context);
-  const filters = getFilters(searchOptions);
-  await DbUtilsExecSQL(
-    span,
-    getRuleActionSql(action) +
-      "WHERE sources_items.sourceId IN ( " +
-      "    SELECT sources.id " +
-      "    FROM sources, sources_labels " +
-      "    WHERE sources.userId = ? " +
-      "          AND sources_labels.sourceId = sources.id " +
-      "          AND (sources_labels.name = ? OR sources_labels.name LIKE ?) " +
-      "  ) " +
-      filters.query,
-    [userId, label, `${label}/%`, ...filters.params],
-  );
-  span.end();
+  try {
+    const filters = getFilters(searchOptions);
+    await DbUtilsExecSQL(
+      span,
+      getRuleActionSql(action) +
+        "WHERE sources_items.sourceId IN ( " +
+        "    SELECT sources.id " +
+        "    FROM sources, sources_labels " +
+        "    WHERE sources.userId = ? " +
+        "          AND sources_labels.sourceId = sources.id " +
+        "          AND (sources_labels.name = ? OR sources_labels.name LIKE ? ESCAPE '\\') " +
+        "  ) " +
+        filters.query,
+      [userId, label, labelLikePattern(label), ...filters.params],
+    );
+  } finally {
+    span.end();
+  }
 }
 
 function getRuleActionSql(ruleAction: RuleAction): string {

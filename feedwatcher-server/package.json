@@ -1,6 +1,6 @@
 {
   "name": "feedwatcher-server",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "author": "",
   "license": "MIT",
   "scripts": {
@@ -52,5 +52,20 @@
     "sinon": "^22.1.0",
     "tsx": "^4.23.18",
     "typescript": "^7.1.2"
+  },
+  "overrides": {
+    "domutils": "^4.1.2",
+    "js-yaml": "^3.15.3",
+    "minimatch": "^11.0.33",
+    "semver": "^7.8.6",
+    "@babel/core": {
+      "semver": "^6.3.2"
+    },
+    "@babel/helper-compilation-targets": {
+      "semver": "^6.3.2"
+    },
+    "@fastify/static": {
+      "glob": "^15.0.21"
+    }
   }
 }

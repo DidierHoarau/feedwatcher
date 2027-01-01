@@ -12,17 +12,20 @@ export async function RulesDataGet(
   ruleId: string
 ): Promise<Rules> {
   const span = OTelTracer().startSpan("RulesDataGet", context);
-  const rulesRaw = await DbUtilsQuerySQL(
-    span,
-    "SELECT * FROM rules WHERE id = ?",
-    [ruleId]
-  );
-  let rules: Rules = new Rules();
-  if (rulesRaw.length > 0) {
-    rules = fromRaw(rulesRaw[0]);
+  try {
+    const rulesRaw = await DbUtilsQuerySQL(
+      span,
+      "SELECT * FROM rules WHERE id = ?",
+      [ruleId]
+    );
+    let rules: Rules = new Rules();
+    if (rulesRaw.length > 0) {
+      rules = fromRaw(rulesRaw[0]);
+    }
+    return rules;
+  } finally {
+    span.end();
   }
-  span.end();
-  return rules;
 }
 
 export async function RulesDataListForUser(
@@ -30,29 +33,35 @@ export async function RulesDataListForUser(
   userId: string
 ): Promise<Rules> {
   const span = OTelTracer().startSpan("RulesDataListForUser", context);
-  const rulesRaw = await DbUtilsQuerySQL(
-    span,
-    `SELECT * FROM rules WHERE userId = ?`,
-    [userId]
-  );
-  let rules = new Rules();
-  rules.userId = userId;
-  for (const userRules of rulesRaw) {
-    rules = fromRaw(userRules);
+  try {
+    const rulesRaw = await DbUtilsQuerySQL(
+      span,
+      `SELECT * FROM rules WHERE userId = ?`,
+      [userId]
+    );
+    let rules = new Rules();
+    rules.userId = userId;
+    for (const userRules of rulesRaw) {
+      rules = fromRaw(userRules);
+    }
+    return rules;
+  } finally {
+    span.end();
   }
-  span.end();
-  return rules;
 }
 
 export async function RulesDataListAll(context: Span): Promise<Rules[]> {
   const span = OTelTracer().startSpan("RulesDataListAll", context);
-  const rulesRaw = await DbUtilsQuerySQL(span, `SELECT * FROM rules`);
-  const rules = [];
-  for (const userRules of rulesRaw) {
-    rules.push(fromRaw(userRules));
+  try {
+    const rulesRaw = await DbUtilsQuerySQL(span, `SELECT * FROM rules`);
+    const rules = [];
+    for (const userRules of rulesRaw) {
+      rules.push(fromRaw(userRules));
+    }
+    return rules;
+  } finally {
+    span.end();
   }
-  span.end();
-  return rules;
 }
 
 export async function RulesDataUpdate(
@@ -60,15 +69,16 @@ export async function RulesDataUpdate(
   rules: Rules
 ): Promise<void> {
   const span = OTelTracer().startSpan("RulesDataUpdate", context);
-  await DbUtilsExecSQL(span, "DELETE FROM rules WHERE userId = ?", [
-    rules.userId,
-  ]);
-  await DbUtilsExecSQL(
-    span,
-    "INSERT INTO rules (id,userId,info) VALUES (?,?,?)",
-    [rules.id, rules.userId, JSON.stringify(rules.info)]
-  );
-  span.end();
+  try {
+    await DbUtilsExecSQL(
+      span,
+      "INSERT INTO rules (id,userId,info) VALUES (?,?,?) " +
+        "ON CONFLICT(userId) DO UPDATE SET id = excluded.id, info = excluded.info",
+      [rules.id, rules.userId, JSON.stringify(rules.info)]
+    );
+  } finally {
+    span.end();
+  }
 }
 
 function fromRaw(rulesRaw: any): Rules {

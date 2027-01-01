@@ -28,21 +28,13 @@ export async function PushSubscriptionsDataUpsert(
   subscription: PushSubscription
 ): Promise<void> {
   const span = OTelTracer().startSpan("PushSubscriptionsDataUpsert", context);
-  const existing = await DbUtilsQuerySQL(
-    span,
-    "SELECT id FROM push_subscriptions WHERE endpoint = ?",
-    [subscription.endpoint]
-  );
-  if (existing.length > 0) {
+  try {
     await DbUtilsExecSQL(
       span,
-      "UPDATE push_subscriptions SET userId = ?, p256dh = ?, auth = ? WHERE endpoint = ?",
-      [userId, subscription.keys.p256dh, subscription.keys.auth, subscription.endpoint]
-    );
-  } else {
-    await DbUtilsExecSQL(
-      span,
-      "INSERT INTO push_subscriptions (id,userId,endpoint,p256dh,auth,dateCreated) VALUES (?,?,?,?,?,?)",
+      "INSERT INTO push_subscriptions (id,userId,endpoint,p256dh,auth,dateCreated) " +
+        "VALUES (?,?,?,?,?,?) " +
+        "ON CONFLICT(endpoint) DO UPDATE SET " +
+        "userId = excluded.userId, p256dh = excluded.p256dh, auth = excluded.auth",
       [
         uuidv4(),
         userId,
@@ -50,10 +42,11 @@ export async function PushSubscriptionsDataUpsert(
         subscription.keys.p256dh,
         subscription.keys.auth,
         new Date().toISOString(),
-      ]
+      ],
     );
+  } finally {
+    span.end();
   }
-  span.end();
 }
 
 export async function PushSubscriptionsDataDelete(
@@ -62,12 +55,15 @@ export async function PushSubscriptionsDataDelete(
   endpoint: string
 ): Promise<void> {
   const span = OTelTracer().startSpan("PushSubscriptionsDataDelete", context);
-  await DbUtilsExecSQL(
-    span,
-    "DELETE FROM push_subscriptions WHERE userId = ? AND endpoint = ?",
-    [userId, endpoint]
-  );
-  span.end();
+  try {
+    await DbUtilsExecSQL(
+      span,
+      "DELETE FROM push_subscriptions WHERE userId = ? AND endpoint = ?",
+      [userId, endpoint],
+    );
+  } finally {
+    span.end();
+  }
 }
 
 export async function PushSubscriptionsDataListForUser(
@@ -78,14 +74,17 @@ export async function PushSubscriptionsDataListForUser(
     "PushSubscriptionsDataListForUser",
     context
   );
-  const raw = await DbUtilsQuerySQL(
-    span,
-    "SELECT * FROM push_subscriptions WHERE userId = ?",
-    [userId]
-  );
-  span.end();
-  return raw.map((row: any) => ({
-    endpoint: row.endpoint,
-    keys: { p256dh: row.p256dh, auth: row.auth },
-  }));
+  try {
+    const raw = await DbUtilsQuerySQL(
+      span,
+      "SELECT * FROM push_subscriptions WHERE userId = ?",
+      [userId]
+    );
+    return raw.map((row: any) => ({
+      endpoint: row.endpoint,
+      keys: { p256dh: row.p256dh, auth: row.auth },
+    }));
+  } finally {
+    span.end();
+  }
 }

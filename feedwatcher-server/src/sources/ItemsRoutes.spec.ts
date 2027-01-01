@@ -1,7 +1,11 @@
 import Fastify, { FastifyInstance } from "fastify";
 import axios from "axios";
 import * as dns from "dns";
-import { ItemsRoutes, ITEMS_STATUS_MAX_IDS } from "./ItemsRoutes";
+import {
+  ItemsRoutes,
+  ITEMS_FETCH_URL_RATE_LIMIT,
+  ITEMS_STATUS_MAX_IDS,
+} from "./ItemsRoutes";
 import { AuthGetUserSession } from "../users/Auth";
 import { SearchItemsDataListForUser } from "./SearchItemsData";
 import { SourceItemsDataGetForUser, SourceItemsDataUpdateMultipleStatusForUser } from "./SourceItemsData";
@@ -191,6 +195,30 @@ describe("ItemsRoutes fetch-url", () => {
       payload: {},
     });
     expect(response.statusCode).toBe(400);
+  });
+
+  test("rate limits fetch-url after ITEMS_FETCH_URL_RATE_LIMIT requests per minute (M12)", async () => {
+    jest.mocked(axios.get).mockResolvedValue({
+      status: 200,
+      headers: { "content-type": "text/html" },
+      data:
+        "<html><head><title>Fetched</title></head><body><article>" +
+        "<p>hello</p></article></body></html>",
+    } as any);
+    for (let i = 0; i < ITEMS_FETCH_URL_RATE_LIMIT; i++) {
+      const response = await fastify.inject({
+        method: "POST",
+        url: "/fetch-url",
+        payload: { url: `https://example.com/page-${i}` },
+      });
+      expect(response.statusCode).toBe(200);
+    }
+    const limited = await fastify.inject({
+      method: "POST",
+      url: "/fetch-url",
+      payload: { url: "https://example.com/page-over-limit" },
+    });
+    expect(limited.statusCode).toBe(429);
   });
 
   test("returns 403 when unauthenticated", async () => {
@@ -458,7 +486,7 @@ describe("ItemsRoutes item tags", () => {
   });
 
   test("PUT /:itemId/tags saves and returns the item tags", async () => {
-    jest.mocked(SourceItemsDataGetForUser).mockResolvedValue({ id: "item-1" } as any);
+    jest.mocked(ItemTagsDataSetForItem).mockResolvedValue(true);
     jest.mocked(ItemTagsDataGetForItem).mockResolvedValue(["news"]);
     const response = await fastify.inject({
       method: "PUT",
@@ -475,15 +503,21 @@ describe("ItemsRoutes item tags", () => {
     );
   });
 
-  test("PUT /:itemId/tags returns 404 for an item the user does not own", async () => {
-    jest.mocked(SourceItemsDataGetForUser).mockResolvedValue(null as any);
+  test("PUT /:itemId/tags returns 404 for an item the user does not own (M8)", async () => {
+    jest.mocked(ItemTagsDataSetForItem).mockResolvedValue(false);
     const response = await fastify.inject({
       method: "PUT",
       url: "/other-users-item/tags",
       payload: { tags: ["news"] },
     });
     expect(response.statusCode).toBe(404);
-    expect(ItemTagsDataSetForItem).not.toHaveBeenCalled();
+    expect(ItemTagsDataSetForItem).toHaveBeenCalledWith(
+      expect.anything(),
+      "other-users-item",
+      "user-1",
+      ["news"],
+    );
+    expect(SourceItemsDataGetForUser).not.toHaveBeenCalled();
   });
 
   test("PUT /:itemId/tags rejects a body without tags", async () => {
@@ -628,15 +662,14 @@ describe("ItemsRoutes podcast playback", () => {
   });
 
   test("PUT /:itemId/playback saves the position", async () => {
-    jest.mocked(SourceItemsDataGetForUser).mockResolvedValue({
-      id: "item-1",
-    } as any);
+    jest.mocked(PodcastPlaybackDataSetForItem).mockResolvedValue(true);
     const response = await fastify.inject({
       method: "PUT",
       url: "/item-1/playback",
       payload: { positionSeconds: 615, durationSeconds: 3600 },
     });
     expect(response.statusCode).toBe(200);
+    expect(SourceItemsDataGetForUser).not.toHaveBeenCalled();
     expect(PodcastPlaybackDataSetForItem).toHaveBeenCalledWith(
       expect.anything(),
       "item-1",
@@ -646,15 +679,22 @@ describe("ItemsRoutes podcast playback", () => {
     );
   });
 
-  test("PUT /:itemId/playback returns 404 for an item the user does not own", async () => {
-    jest.mocked(SourceItemsDataGetForUser).mockResolvedValue(null as any);
+  test("PUT /:itemId/playback returns 404 for an item the user does not own (M8)", async () => {
+    jest.mocked(PodcastPlaybackDataSetForItem).mockResolvedValue(false);
     const response = await fastify.inject({
       method: "PUT",
       url: "/other-users-item/playback",
       payload: { positionSeconds: 10, durationSeconds: 60 },
     });
     expect(response.statusCode).toBe(404);
-    expect(PodcastPlaybackDataSetForItem).not.toHaveBeenCalled();
+    expect(PodcastPlaybackDataSetForItem).toHaveBeenCalledWith(
+      expect.anything(),
+      "other-users-item",
+      "user-1",
+      10,
+      60,
+    );
+    expect(SourceItemsDataGetForUser).not.toHaveBeenCalled();
   });
 
   test("PUT /:itemId/playback requires authentication", async () => {

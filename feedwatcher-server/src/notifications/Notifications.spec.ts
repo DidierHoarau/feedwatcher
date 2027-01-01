@@ -20,7 +20,7 @@ jest.mock("../OTelContext", () => ({
 jest.mock("./PushSender", () => ({
   PushSenderInit: jest.fn(async () => undefined),
   PushSenderIsEnabled: jest.fn(() => true),
-  PushSenderSendToUser: jest.fn(async () => 1),
+  PushSenderSendToUser: jest.fn(async () => ({ sent: 1, failed: 0 })),
 }));
 
 jest.mock("../users/UsersData", () => ({
@@ -49,7 +49,7 @@ function user(id: string, settings: any = undefined) {
 beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(PushSenderIsEnabled).mockReturnValue(true);
-  jest.mocked(PushSenderSendToUser).mockResolvedValue(1);
+  jest.mocked(PushSenderSendToUser).mockResolvedValue({ sent: 1, failed: 0 });
   jest.mocked(DbUtilsExecSQL).mockResolvedValue(1 as any);
 });
 
@@ -252,7 +252,29 @@ describe("NotificationsCheckNewItems", () => {
           return [{ userId: "user-1", lastNewItemsAt: "2026-10-16T00:00:00.000Z" }];
         }
         expect(String(sql)).toContain("EXISTS (SELECT 1 FROM sources_labels");
-        expect(params.slice(2)).toEqual(["tech", "news"]);
+        expect(String(sql)).toContain("ESCAPE '\\'");
+        expect(params.slice(2)).toEqual(["tech", "tech/%", "news", "news/%"]);
+        return [{ count: 0, newestAt: null }];
+      });
+
+    await NotificationsCheckNewItems(span);
+
+    expect(PushSenderSendToUser).not.toHaveBeenCalled();
+  });
+
+  test("escapes LIKE wildcards in watched labels (M9)", async () => {
+    jest
+      .mocked(UsersDataList)
+      .mockResolvedValue([
+        user("user-1", newItemsSettings("labels", ["100%"])),
+      ] as any);
+    jest
+      .mocked(DbUtilsQuerySQL)
+      .mockImplementation(async (_span, sql, params) => {
+        if (String(sql).includes("notification_state")) {
+          return [{ userId: "user-1", lastNewItemsAt: "2026-10-16T00:00:00.000Z" }];
+        }
+        expect(params.slice(2)).toEqual(["100%", "100\\%/%"]);
         return [{ count: 0, newestAt: null }];
       });
 
@@ -404,5 +426,59 @@ describe("NotificationsCheckNewItems", () => {
 
     await NotificationsCheckNewItems(span);
     expect(PushSenderSendToUser).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps the watermark when a push partially fails (M10)", async () => {
+    jest
+      .mocked(UsersDataList)
+      .mockResolvedValue([user("user-1", newItemsSettings("all"))] as any);
+    jest.mocked(PushSenderSendToUser).mockResolvedValue({ sent: 1, failed: 1 });
+    jest.mocked(DbUtilsQuerySQL).mockImplementation(async (_span, sql) => {
+      if (String(sql).includes("notification_state")) {
+        return [{ userId: "user-1", lastNewItemsAt: "2026-10-16T00:00:00.000Z" }];
+      }
+      if (String(sql).includes("COUNT(*)")) {
+        return [{ count: 2, newestAt: "2026-10-17T02:00:00.000Z" }];
+      }
+      return [{ title: "Item" }];
+    });
+
+    await NotificationsCheckNewItems(span);
+
+    expect(PushSenderSendToUser).toHaveBeenCalledTimes(1);
+    const watermarkUpsert = jest
+      .mocked(DbUtilsExecSQL)
+      .mock.calls.find((call) =>
+        String(call[1]).includes("ON CONFLICT(userId) DO UPDATE")
+      );
+    expect(watermarkUpsert).toBeUndefined();
+  });
+
+  test("advances the watermark when no subscription failed (M10)", async () => {
+    jest
+      .mocked(UsersDataList)
+      .mockResolvedValue([user("user-1", newItemsSettings("all"))] as any);
+    jest.mocked(PushSenderSendToUser).mockResolvedValue({ sent: 0, failed: 0 });
+    jest.mocked(DbUtilsQuerySQL).mockImplementation(async (_span, sql) => {
+      if (String(sql).includes("notification_state")) {
+        return [{ userId: "user-1", lastNewItemsAt: "2026-10-16T00:00:00.000Z" }];
+      }
+      if (String(sql).includes("COUNT(*)")) {
+        return [{ count: 1, newestAt: "2026-10-17T02:00:00.000Z" }];
+      }
+      return [{ title: "Item" }];
+    });
+
+    await NotificationsCheckNewItems(span);
+
+    const watermarkUpsert = jest
+      .mocked(DbUtilsExecSQL)
+      .mock.calls.find((call) =>
+        String(call[1]).includes("ON CONFLICT(userId) DO UPDATE")
+      );
+    expect(watermarkUpsert[2]).toEqual([
+      "user-1",
+      "2026-10-17T02:00:00.000Z",
+    ]);
   });
 });
