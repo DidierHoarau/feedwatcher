@@ -1,6 +1,9 @@
 <script setup>
 import { EventBus, EventTypes } from "~~/services/EventBus";
 import { PreferencesService } from "~~/services/PreferencesService";
+import { useAppHeight } from "@devopsplaybook.io/common-web/composables/useAppHeight";
+
+useAppHeight();
 
 const showSourceDialog = ref(false);
 const dialogItem = ref(null);
@@ -8,16 +11,8 @@ const dialogFullSource = ref(false);
 const dialogReader = ref(false);
 const playerStore = PodcastPlayerStore();
 
-function updateAppHeight() {
-  const height = window.visualViewport?.height ?? window.innerHeight;
-  document.documentElement.style.setProperty("--app-height", `${height}px`);
-}
-
 onMounted(() => {
   PreferencesService.applyUiScale();
-  updateAppHeight();
-  window.addEventListener("resize", updateAppHeight);
-  window.visualViewport?.addEventListener("resize", updateAppHeight);
 
   // Register service worker (only in production)
   if (!import.meta.dev && "serviceWorker" in navigator) {
@@ -38,8 +33,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  window.removeEventListener("resize", updateAppHeight);
-  window.visualViewport?.removeEventListener("resize", updateAppHeight);
   EventBus.off(EventTypes.OPEN_ITEM);
 });
 
@@ -101,9 +94,9 @@ function stopMiniPlayer() {
         <div class="mini-player-title">
           {{ playerStore.currentItem?.title }}
         </div>
-        <div class="mini-player-progress-bar">
+        <div class="progress-bar mini-player-progress-bar">
           <div
-            class="mini-player-progress-fill"
+            class="progress-bar-fill mini-player-progress-fill"
             :style="{ width: playerStore.progressPercent + '%' }"
           ></div>
         </div>
@@ -218,17 +211,7 @@ main {
   text-overflow: ellipsis;
 }
 
-.mini-player-progress-bar {
-  height: 3px;
-  background-color: var(--color-border);
-  border-radius: 2px;
-  overflow: hidden;
-  width: 100%;
-}
-
 .mini-player-progress-fill {
-  height: 100%;
-  background-color: var(--color-primary);
   transition: width 0.25s linear;
 }
 

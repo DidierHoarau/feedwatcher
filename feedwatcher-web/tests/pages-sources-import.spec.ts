@@ -130,6 +130,20 @@ describe("Sources import page", () => {
     wrapper.unmount();
   });
 
+  test("renders unique checkbox ids for every imported source", async () => {
+    mockApi();
+    const wrapper = await mountPage();
+    await uploadOpml(wrapper);
+
+    const checkboxes = wrapper.findAll('input[type="checkbox"]');
+    expect(checkboxes.map((c) => c.attributes("id"))).toEqual([
+      "source-import-0",
+      "source-import-1",
+    ]);
+    expect(wrapper.findAll("#terms")).toHaveLength(0);
+    wrapper.unmount();
+  });
+
   test("treats a 409 on import as already imported", async () => {
     mockApi({
       sources: [IMPORTED_SOURCES[1]],

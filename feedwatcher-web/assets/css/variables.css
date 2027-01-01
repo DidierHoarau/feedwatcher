@@ -1,5 +1,8 @@
 /* ============================================================
    CSS Custom Properties — Design Tokens
+   Order matters: :root is light, the prefers-color-scheme media
+   block only applies without an explicit light override, then
+   explicit data-theme dark/light blocks win via source order.
    ============================================================ */
 
 :root {
@@ -47,6 +50,11 @@
   --color-shadow-md: rgba(0, 0, 0, 0.1);
   --color-shadow-lg: rgba(0, 0, 0, 0.2);
 
+  /* ---------- Colors: Sandboxed iframe content ---------- */
+  --iframe-bg: #ffffff;
+  --iframe-text: #1a1a1a;
+  --iframe-link: #1a56db;
+
   /* ---------- Font sizes (em) ---------- */
   --font-xs: 0.7em;
   --font-sm: 0.75em;
@@ -56,10 +64,12 @@
   --font-xl: 1.2em;
 
   /* ---------- Spacing (em) ---------- */
+  --space-2xs: 0.125em;
   --space-xs: 0.25em;
   --space-sm: 0.5em;
   --space-md: 0.75em;
   --space-base: 1em;
+  --space-lg: 1.25em;
   --space-xl: 1.5em;
   --space-2xl: 2em;
   --space-3xl: 3em;
@@ -69,6 +79,16 @@
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-full: 999px;
+
+  /* ---------- Breakpoints (documented; native @media cannot use var())
+     Mirrored by services/LayoutTokens.ts. ---------- */
+  --breakpoint-mobile: 700px;
+  --breakpoint-tablet-min: 701px;
+  --breakpoint-tablet-max: 1000px;
+
+  /* ---------- Z-index ---------- */
+  --z-index-popover: 60;
+  --z-index-modal: 80;
 
   /* ---------- Interface scale ----------
      Everything is sized in rem/em, so scaling the root font size scales the
@@ -95,7 +115,48 @@ html[data-ui-scale="large"] {
 }
 
 /* ============================================================
-   Dark mode — color overrides only (data-theme attribute)
+   Dark mode — prefers-color-scheme fallback (unless explicit light)
+   ============================================================ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-primary: #3cabff;
+    --color-primary-hover: #64b5f6;
+    --color-primary-focus-ring: rgba(60, 171, 255, 0.2);
+    --color-primary-light: #1a3a5c;
+    --color-primary-text: #82b1ff;
+    --color-primary-dark: #82b1ff;
+
+    --color-text: #bcc6ce;
+    --color-text-secondary: #b0bec5;
+    --color-text-muted: #90a4ae;
+    --color-text-placeholder: #546e7a;
+    --color-text-inverse: #1e2a32;
+
+    --color-border: #455a64;
+    --color-border-hover: #607d8b;
+    --color-border-light: #37474f;
+
+    --color-bg: #11191f;
+    --color-bg-secondary: #1e2a32;
+    --color-bg-hover: #263238;
+    --color-bg-subtle: rgba(255, 255, 255, 0.05);
+
+    --color-success: #66bb6a;
+    --color-warning: #f9a825;
+    --color-danger: #ef5350;
+    --color-danger-hover: #ff8a80;
+    --color-error: #ef5350;
+    --color-error-bg: #3e2723;
+    --color-error-border: #5d4037;
+
+    --iframe-bg: #11191f;
+    --iframe-text: #c2cfd6;
+    --iframe-link: #6ea8fe;
+  }
+}
+
+/* ============================================================
+   Explicit theme overrides
    ============================================================ */
 :root[data-theme="dark"] {
   --color-primary: #3cabff;
@@ -127,41 +188,44 @@ html[data-ui-scale="large"] {
   --color-error: #ef5350;
   --color-error-bg: #3e2723;
   --color-error-border: #5d4037;
+
+  --iframe-bg: #11191f;
+  --iframe-text: #c2cfd6;
+  --iframe-link: #6ea8fe;
 }
 
-/* ============================================================
-   Dark mode — prefers-color-scheme fallback
-   ============================================================ */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-primary: #3cabff;
-    --color-primary-hover: #64b5f6;
-    --color-primary-focus-ring: rgba(60, 171, 255, 0.2);
-    --color-primary-light: #1a3a5c;
-    --color-primary-text: #82b1ff;
-    --color-primary-dark: #82b1ff;
+:root[data-theme="light"] {
+  --color-primary: #1976d2;
+  --color-primary-hover: #1565c0;
+  --color-primary-focus-ring: rgba(25, 118, 210, 0.15);
+  --color-primary-light: #e3f2fd;
+  --color-primary-text: #1565c0;
+  --color-primary-dark: #0d47a1;
 
-    --color-text: #bcc6ce;
-    --color-text-secondary: #b0bec5;
-    --color-text-muted: #90a4ae;
-    --color-text-placeholder: #546e7a;
-    --color-text-inverse: #1e2a32;
+  --color-text: #1d2832;
+  --color-text-secondary: #455a64;
+  --color-text-muted: #78909c;
+  --color-text-placeholder: #b0bec5;
+  --color-text-inverse: #fff;
 
-    --color-border: #455a64;
-    --color-border-hover: #607d8b;
-    --color-border-light: #37474f;
+  --color-border: #cfd8dc;
+  --color-border-hover: #90a4ae;
+  --color-border-light: #eceff1;
 
-    --color-bg: #11191f;
-    --color-bg-secondary: #1e2a32;
-    --color-bg-hover: #263238;
-    --color-bg-subtle: rgba(255, 255, 255, 0.05);
+  --color-bg: #fff;
+  --color-bg-secondary: #f5f7f8;
+  --color-bg-hover: #eceff1;
+  --color-bg-subtle: rgba(0, 0, 0, 0.04);
 
-    --color-success: #66bb6a;
-    --color-warning: #f9a825;
-    --color-danger: #ef5350;
-    --color-danger-hover: #ff8a80;
-    --color-error: #ef5350;
-    --color-error-bg: #3e2723;
-    --color-error-border: #5d4037;
-  }
+  --color-success: #43a047;
+  --color-warning: #e6a817;
+  --color-danger: #c62828;
+  --color-danger-hover: #b71c1c;
+  --color-error: #e53935;
+  --color-error-bg: #fff3e0;
+  --color-error-border: #ffccbc;
+
+  --iframe-bg: #ffffff;
+  --iframe-text: #1a1a1a;
+  --iframe-link: #1a56db;
 }

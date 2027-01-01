@@ -19,10 +19,10 @@
       {{ item.title }}
       <span
         v-if="podcastProgressPercent > 0"
-        class="sourceitem-podcast-progress"
+        class="progress-bar sourceitem-podcast-progress"
       >
         <span
-          class="sourceitem-podcast-progress-fill"
+          class="progress-bar-fill sourceitem-podcast-progress-fill"
           :style="{ width: podcastProgressPercent + '%' }"
         ></span>
       </span>
@@ -150,10 +150,8 @@ import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
 import { PreferencesService } from "~~/services/PreferencesService";
 import { isSafeHttpUrl } from "~~/services/SafeUrl";
-
-// Built via concatenation: SFC tooling ends the <script> block at the first
-// literal closing tag, even inside a string.
-const IFRAME_CLOSING_TAGS = "</" + "script></body></html>";
+import { buildIframeSrcdoc } from "~~/services/IframeContent";
+import { formatTime, relativeTime } from "~~/services/FormatTime";
 
 export default {
   props: {
@@ -200,32 +198,13 @@ export default {
       return "Play episode";
     },
     iframeContent() {
-      const isDark = (localStorage.getItem("UI_THEME") || "dark") === "dark";
-      const bg = isDark ? "#11191f" : "#ffffff";
-      const fg = isDark ? "#c2cfd6" : "#1a1a1a";
-      const linkColor = isDark ? "#6ea8fe" : "#1a56db";
       // The frame is sandboxed without allow-same-origin, so the parent can
       // no longer read contentDocument: the frame reports its height instead.
-      return `<!DOCTYPE html><html><head><style>
-        body { margin: 0; padding: 0.5em; font-family: sans-serif; font-size: 14px; word-break: break-word; overflow-wrap: break-word; background-color: ${bg}; color: ${fg}; }
-        img { max-width: 100%; height: auto; }
-        a { color: ${linkColor}; }
-      </style></head><body>${this.item.content || ""}<script>
-        (function () {
-          function report() {
-            window.parent.postMessage(
-              { type: "FW_IFRAME_HEIGHT", height: document.body.scrollHeight },
-              "*"
-            );
-          }
-          window.addEventListener("load", report);
-          try {
-            new ResizeObserver(report).observe(document.body);
-          } catch (err) {
-            setInterval(report, 1000);
-          }
-        })();
-      ${IFRAME_CLOSING_TAGS}`;
+      return buildIframeSrcdoc(this.item?.content, {
+        includeHeightScript: true,
+        bodyPadding: "0.5em",
+        fontSize: "14px",
+      });
     },
   },
   mounted() {
@@ -375,48 +354,10 @@ export default {
       }
     },
     formatTime(seconds) {
-      if (!seconds || isNaN(seconds)) return "0:00";
-      const h = Math.floor(seconds / 3600);
-      const m = Math.floor((seconds % 3600) / 60);
-      const s = Math.floor(seconds % 60);
-      if (h > 0) {
-        return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-      }
-      return `${m}:${String(s).padStart(2, "0")}`;
+      return formatTime(seconds);
     },
     relativeTime(date) {
-      const delta = Math.round((new Date() - new Date(date)) / 1000);
-      const minute = 60,
-        hour = minute * 60,
-        day = hour * 24,
-        week = day * 7,
-        month = day * 30,
-        year = day * 365;
-      if (delta < 60) {
-        return "just now";
-      } else if (delta < hour) {
-        return Math.floor(delta / minute) + " minutes ago";
-      } else if (delta < 2 * hour) {
-        return "1 hour ago";
-      } else if (delta < day) {
-        return Math.floor(delta / hour) + " hours ago";
-      } else if (delta < 2 * day) {
-        return "1 day ago";
-      } else if (delta < week) {
-        return Math.floor(delta / day) + " days ago";
-      } else if (delta < 2 * week) {
-        return "1 week ago";
-      } else if (delta < month) {
-        return Math.floor(delta / week) + " weeks ago";
-      } else if (delta < 2 * month) {
-        return "1 month ago";
-      } else if (delta < year) {
-        return Math.floor(delta / month) + " months ago";
-      } else if (delta < 2 * year) {
-        return "1 year ago";
-      } else {
-        return Math.floor(delta / year) + " years ago";
-      }
+      return relativeTime(date);
     },
   },
 };
@@ -516,17 +457,7 @@ export default {
   padding-right: var(--space-md);
 }
 .sourceitem-podcast-progress {
-  display: block;
-  height: 3px;
   margin-top: 4px;
-  background-color: var(--color-border);
-  border-radius: 2px;
-  overflow: hidden;
-}
-.sourceitem-podcast-progress-fill {
-  display: block;
-  height: 100%;
-  background-color: var(--color-primary);
 }
 .sourceitem-read,
 .sourceitem-date {

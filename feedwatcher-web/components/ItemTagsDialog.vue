@@ -1,59 +1,58 @@
 <template>
-  <Teleport to="body">
-    <div v-if="visible" class="item-tags-backdrop" v-on:click="close()">
-      <div
-        class="item-tags-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Edit item tags"
-        v-on:click.stop
-      >
-        <h2>Tags</h2>
-        <p v-if="item" class="item-tags-item-title">{{ item.title }}</p>
-        <div v-if="tags.length > 0" class="item-tags-chips">
-          <span v-for="(tag, index) in tags" :key="tag" class="item-tag-chip">
-            {{ tag }}
-            <button
-              type="button"
-              class="item-tag-remove"
-              :aria-label="'Remove tag ' + tag"
-              v-on:click="removeTag(index)"
-            >
-              <i class="bi bi-x"></i>
-            </button>
-          </span>
-        </div>
-        <p v-else class="item-tags-empty">No tags yet</p>
-        <form class="item-tags-add" v-on:submit.prevent="addTag()">
-          <input
-            v-model="newTag"
-            list="item-tags-options"
-            type="text"
-            placeholder="Add a tag…"
-            aria-label="Add a tag"
-            maxlength="200"
-          />
-          <datalist id="item-tags-options">
-            <option v-for="tag in availableTags" :key="tag" :value="tag"></option>
-          </datalist>
-          <button type="submit" class="secondary">Add</button>
-        </form>
-        <footer class="item-tags-footer">
-          <button class="secondary" v-on:click="close()">Cancel</button>
-          <button v-on:click="save()">Save</button>
-        </footer>
-      </div>
+  <AppModal
+    :visible="visible"
+    backdrop-class="item-tags-backdrop"
+    panel-class="item-tags-panel"
+    panel-size="wide"
+    aria-label="Edit item tags"
+    @close="close()"
+  >
+    <h2>Tags</h2>
+    <p v-if="item" class="item-tags-item-title">{{ item.title }}</p>
+    <div v-if="tags.length > 0" class="item-tags-chips">
+      <span v-for="(tag, index) in tags" :key="tag" class="item-tag-chip">
+        {{ tag }}
+        <button
+          type="button"
+          class="item-tag-remove"
+          :aria-label="'Remove tag ' + tag"
+          v-on:click="removeTag(index)"
+        >
+          <i class="bi bi-x"></i>
+        </button>
+      </span>
     </div>
-  </Teleport>
+    <p v-else class="item-tags-empty">No tags yet</p>
+    <form class="item-tags-add" v-on:submit.prevent="addTag()">
+      <input
+        v-model="newTag"
+        list="item-tags-options"
+        type="text"
+        placeholder="Add a tag…"
+        aria-label="Add a tag"
+        maxlength="200"
+      />
+      <datalist id="item-tags-options">
+        <option v-for="tag in availableTags" :key="tag" :value="tag"></option>
+      </datalist>
+      <button type="submit" class="secondary">Add</button>
+    </form>
+    <footer class="item-tags-footer">
+      <button class="secondary" v-on:click="close()">Cancel</button>
+      <button v-on:click="save()">Save</button>
+    </footer>
+  </AppModal>
 </template>
 
 <script>
 import axios from "axios";
+import AppModal from "~~/components/AppModal.vue";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
 import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
 
 export default {
+  components: { AppModal },
   data() {
     return {
       visible: false,
@@ -134,33 +133,6 @@ export default {
 </script>
 
 <style scoped>
-.item-tags-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--color-shadow-lg, rgba(0, 0, 0, 0.5)) 60%, transparent);
-  padding: var(--space-md, 1em);
-}
-
-.item-tags-panel {
-  background: var(--color-bg);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg, 8px);
-  box-shadow: 0 8px 24px var(--color-shadow-lg, rgba(0, 0, 0, 0.5));
-  padding: var(--space-lg, 1.5em);
-  width: min(28rem, calc(100vw - 2rem));
-  max-height: calc(100dvh - 2rem);
-  overflow: auto;
-}
-
-.item-tags-panel h2 {
-  font-size: var(--font-lg, 1.2em);
-  margin-top: 0;
-}
-
 .item-tags-item-title {
   font-size: var(--font-sm);
   opacity: 0.7;

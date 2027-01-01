@@ -107,7 +107,7 @@ describe("public/sw.js build manifest passthrough", () => {
 
   it("answers the build manifest from the network, never from the cache", async () => {
     harness.stores.set(
-      "fw-v3-static",
+      "fw-v4-static",
       new Map([[MANIFEST_URL, new Response('{"id":"stale-build"}')]]),
     );
     harness.fetchMock.mockResolvedValueOnce(
@@ -120,7 +120,7 @@ describe("public/sw.js build manifest passthrough", () => {
     expect(harness.fetchMock).toHaveBeenCalledTimes(1);
     // The stale entry stays untouched
     expect(
-      await harness.stores.get("fw-v3-static")!.get(MANIFEST_URL)?.text(),
+      await harness.stores.get("fw-v4-static")!.get(MANIFEST_URL)?.text(),
     ).toBe('{"id":"stale-build"}');
   });
 
@@ -139,7 +139,7 @@ describe("public/sw.js build manifest passthrough", () => {
   it("still serves other /_nuxt/ assets cache-first", async () => {
     const assetUrl = `${ORIGIN}/_nuxt/entry.abc123.js`;
     harness.stores.set(
-      "fw-v3-static",
+      "fw-v4-static",
       new Map([[assetUrl, new Response("cached entry", { status: 200 })]]),
     );
     harness.fetchMock.mockResolvedValue(
@@ -162,7 +162,7 @@ describe("public/sw.js navigation and API routing", () => {
   it("serves SPA navigations network-first even when a stale copy is cached", async () => {
     const url = `${ORIGIN}/sources/source-1`;
     harness.stores.set(
-      "fw-v3-dynamic",
+      "fw-v4-dynamic",
       new Map([[url, new Response("stale page", { status: 200 })]]),
     );
     harness.fetchMock.mockResolvedValueOnce(
@@ -183,10 +183,51 @@ describe("public/sw.js navigation and API routing", () => {
     expect(harness.fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("serves /api/status from the network and never caches it", async () => {
+    const statusUrl = `${ORIGIN}/api/status`;
+    harness.stores.set(
+      "fw-v4-dynamic",
+      new Map([[statusUrl, new Response("stale status", { status: 200 })]]),
+    );
+    harness.fetchMock.mockResolvedValueOnce(
+      new Response('{"newsletterEnabled":true}', { status: 200 }),
+    );
+
+    const response = await harness.dispatchFetch(new Request(statusUrl));
+
+    expect(await response.text()).toBe('{"newsletterEnabled":true}');
+    expect(
+      await harness.stores.get("fw-v4-dynamic")!.get(statusUrl)?.text(),
+    ).toBe("stale status");
+  });
+
+  it("returns a Response when /api/status is offline", async () => {
+    harness.fetchMock.mockRejectedValueOnce(new Error("offline"));
+
+    const response = await harness.dispatchFetch(
+      new Request(`${ORIGIN}/api/status`),
+    );
+
+    expect(response).toBeInstanceOf(Response);
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe("Offline");
+  });
+
+  it("returns a Response for stale-while-revalidate API GETs offline without cache", async () => {
+    const apiUrl = `${ORIGIN}/api/sources/unavailable`;
+    harness.fetchMock.mockRejectedValueOnce(new Error("offline"));
+
+    const response = await harness.dispatchFetch(new Request(apiUrl));
+
+    expect(response).toBeInstanceOf(Response);
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe("Offline");
+  });
+
   it("still serves API GETs stale-while-revalidate", async () => {
     const apiUrl = `${ORIGIN}/api/sources`;
     harness.stores.set(
-      "fw-v3-dynamic",
+      "fw-v4-dynamic",
       new Map([[apiUrl, new Response("cached api", { status: 200 })]]),
     );
     harness.fetchMock.mockResolvedValue(

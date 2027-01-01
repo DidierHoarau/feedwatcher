@@ -4,6 +4,7 @@ import axios from "axios";
 import { NotificationsService } from "~~/services/NotificationsService";
 import { EventBus, EventTypes } from "~~/services/EventBus";
 import NotificationsSettings from "~~/components/NotificationsSettings.vue";
+import { resetServerStatus } from "~~/composables/useServerStatus";
 
 vi.mock("axios");
 vi.mock("~~/services/NotificationsService", () => ({
@@ -48,6 +49,7 @@ const SERVER_SETTINGS = {
 
 describe("NotificationsSettings", () => {
   beforeEach(() => {
+    resetServerStatus();
     vi.clearAllMocks();
     vi.mocked(NotificationsService.isSupported).mockReturnValue(true);
     vi.mocked(NotificationsService.getServerStatus).mockResolvedValue(

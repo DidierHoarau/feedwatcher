@@ -1,5 +1,6 @@
 import axios from "axios";
 import Config from "./Config";
+import { fetchServerStatus } from "~~/composables/useServerStatus";
 import { AuthService } from "./AuthService";
 
 export class NotificationsService {
@@ -14,7 +15,7 @@ export class NotificationsService {
   }
 
   public static async getServerStatus(): Promise<any> {
-    return (await axios.get(`${(await Config.get()).SERVER_URL}/status`)).data;
+    return await fetchServerStatus();
   }
 
   public static async getSubscription(): Promise<PushSubscription | null> {

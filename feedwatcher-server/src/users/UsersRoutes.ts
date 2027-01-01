@@ -126,6 +126,21 @@ export class UsersRoutes {
       }
     );
 
+    fastify.post("/session/refresh", async (req, res) => {
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
+      }
+      const user = await UsersDataGet(OTelRequestSpan(req), userSession.userId);
+      if (!user) {
+        return res.status(401).send({ error: "Authentication Failed" });
+      }
+      return res.status(201).send({
+        success: true,
+        token: await AuthGenerateJWT(user, AuthGetSessionStartedAt(req)),
+      });
+    });
+
     interface PostUser extends RequestGenericInterface {
       Body: {
         name: string;

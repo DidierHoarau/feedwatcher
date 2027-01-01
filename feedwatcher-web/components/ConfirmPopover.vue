@@ -31,6 +31,7 @@
 </template>
 
 <script setup>
+import { MOBILE_MEDIA_QUERY } from "~~/services/LayoutTokens";
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   anchor: { type: null, default: null },
@@ -85,7 +86,7 @@ function onReposition() {
 function position() {
   const el = popoverEl.value;
   if (!el) return;
-  if (window.matchMedia("(max-width: 700px)").matches) {
+  if (window.matchMedia(MOBILE_MEDIA_QUERY).matches) {
     // Bottom-sheet placement is handled by CSS on small screens
     popoverStyle.value = {};
     return;
@@ -158,7 +159,7 @@ function confirmAction() {
 <style scoped>
 .confirm-popover {
   position: fixed;
-  z-index: 60;
+  z-index: var(--z-index-popover);
   background: var(--color-bg);
   color: var(--color-text);
   border: 1px solid var(--color-border);

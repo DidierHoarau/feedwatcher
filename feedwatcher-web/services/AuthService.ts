@@ -1,27 +1,28 @@
+import { AuthService as CommonAuthService } from "@devopsplaybook.io/common-web/services/AuthService";
 import { jwtDecode } from "jwt-decode";
+import { AuthenticationStore } from "~~/stores/AuthenticationStore";
+import { PodcastPlayerStore } from "~~/stores/PodcastPlayerStore";
+import { SourceItemsStore } from "~~/stores/SourceItemsStore";
+import { SourcesStore } from "~~/stores/SourcesStore";
+import { UserProcessorInfoStore } from "~~/stores/UserProcessorInfoStore";
 
 const AUTH_TOKEN_KEY = "auth_token";
 
 export class AuthService {
-  //
   public static async isAuthenticated(): Promise<boolean> {
-    if (await AuthService.getToken()) {
-      return true;
-    } else {
-      return false;
-    }
+    return Boolean(await AuthService.getToken());
   }
 
   public static async saveToken(token: string): Promise<void> {
     const previousToken = localStorage.getItem(AUTH_TOKEN_KEY);
-    await localStorage.setItem(AUTH_TOKEN_KEY, token);
+    await CommonAuthService.saveToken(token);
     if (previousToken !== token) {
       await AuthService.clearApiCache();
     }
   }
 
-  public static async removeToken(): Promise<void> {
-    await localStorage.removeItem(AUTH_TOKEN_KEY);
+  public static async removeToken(token?: string): Promise<void> {
+    await CommonAuthService.removeToken(token);
     await AuthService.clearApiCache();
   }
 
@@ -53,20 +54,18 @@ export class AuthService {
   }
 
   public static async getToken() {
-    const storedKey = localStorage.getItem(AUTH_TOKEN_KEY);
-    if (!storedKey) {
+    const token = await CommonAuthService.getToken();
+    if (!token) {
       return null;
     }
     try {
-      const decoded: any = jwtDecode(storedKey);
-      if (!decoded.exp || decoded.exp < Date.now() / 1000) {
-        console.log("Auth token expired");
+      const decoded: any = jwtDecode(token);
+      if (typeof decoded?.exp !== "number") {
         localStorage.removeItem(AUTH_TOKEN_KEY);
         return null;
       }
-      return storedKey;
+      return token;
     } catch {
-      // A corrupted stored token must not break app bootstrap.
       localStorage.removeItem(AUTH_TOKEN_KEY);
       return null;
     }
@@ -81,11 +80,37 @@ export class AuthService {
             Authorization: `Bearer ${token}`,
           },
         };
-      } else {
-        return {};
       }
+      return {};
     } catch {
       return {};
     }
+  }
+
+  public static startSessionRenewal(options?: { intervalMs?: number }): () => void {
+    return CommonAuthService.startSessionRenewal(options);
+  }
+
+  /** Stop playback, drop every per-user store, and clear the session. */
+  public static async logout(): Promise<void> {
+    try {
+      PodcastPlayerStore().stop(false);
+    } catch {
+      // No active Pinia (tests/bootstrap): nothing to stop.
+    }
+    try {
+      const processorStore = UserProcessorInfoStore();
+      if (processorStore.nextCheck) {
+        clearTimeout(processorStore.nextCheck);
+        processorStore.nextCheck = null;
+      }
+      processorStore.$reset();
+      SourcesStore().$reset();
+      SourceItemsStore().$reset();
+      AuthenticationStore().isAuthenticated = false;
+    } catch {
+      // Stores unavailable: token removal is still performed below.
+    }
+    await AuthService.removeToken();
   }
 }

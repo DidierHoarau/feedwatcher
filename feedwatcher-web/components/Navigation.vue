@@ -83,7 +83,6 @@
 </template>
 
 <script setup>
-import { PreferencesService } from "~/services/PreferencesService";
 import { BadgeService } from "~~/services/BadgeService";
 const authenticationStore = AuthenticationStore();
 const playerStore = PodcastPlayerStore();
@@ -100,7 +99,7 @@ watch(
 </script>
 
 <script>
-import { SessionRenewalStart } from "~~/services/SessionRenewal";
+import { AuthService } from "~~/services/AuthService";
 import { EventBus, EventTypes } from "~~/services/EventBus";
 
 // Counts refresh cadences (ms): all triggers funnel into the throttled
@@ -130,14 +129,12 @@ export default {
     document.addEventListener("visibilitychange", this.visibilityChanged);
     window.addEventListener("focus", this.windowFocused);
     this.countsTimer = setInterval(this.countsTick, COUNTS_TICK_MS);
-    // Sliding session: renew on start, on focus/visibilitychange and when
-    // less than 20% of the token lifetime remains.
-    this.stopSessionRenewal = SessionRenewalStart();
+    // Sliding session renewal is handled by common-web (idempotent start).
+    this.stopSessionRenewal = AuthService.startSessionRenewal();
     if (await AuthenticationStore().ensureAuthenticated()) {
       this.refreshCounts();
     }
     UserProcessorInfoStore().check();
-    PreferencesService.applyTheme();
   },
   beforeUnmount() {
     EventBus.off(EventTypes.ITEMS_UPDATED, this.itemsUpdated);
@@ -273,9 +270,9 @@ export default {
 /* ---------- Mobile: bottom tab bar ---------- */
 @media (max-width: 700px) {
   nav {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr;
     align-items: stretch;
-    justify-content: space-around;
     min-height: 3.5rem;
     margin: 0;
     padding: 0;
@@ -285,10 +282,10 @@ export default {
     box-shadow: 0 -2px 10px var(--color-shadow-sm);
   }
   .menu-links {
-    display: flex;
-    flex: 1;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
     align-items: stretch;
-    justify-content: space-around;
     margin: 0;
     padding: 0;
   }
@@ -296,17 +293,16 @@ export default {
     display: none;
   }
   .menu-links li {
-    display: flex;
-    flex: 1;
+    display: grid;
     margin: 0;
     padding: 0;
   }
   .menu-links li a {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: auto auto;
     align-items: center;
-    justify-content: center;
+    justify-items: center;
+    align-content: center;
     gap: 3px;
     min-height: 3.5rem;
     padding: var(--space-xs) 0;

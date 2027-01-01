@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { themeInitScriptEntry } from "@devopsplaybook.io/common-web/composables/theme";
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
@@ -34,10 +35,10 @@ export default defineNuxtConfig({
         { name: "description", content: "FeedWatcher - RSS feed reader" },
         { name: "theme-color", content: "#1976d2" },
       ],
+      script: [themeInitScriptEntry()],
       link: [
         { rel: "icon", href: "/icon.png" },
         { rel: "apple-touch-icon", href: "/images/icon-512.png" },
-        { rel: "stylesheet", href: "/styles.css" },
         { rel: "manifest", href: "/manifest.json" },
       ],
     },

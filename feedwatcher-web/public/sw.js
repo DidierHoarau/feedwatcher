@@ -1,4 +1,4 @@
-const CACHE_VERSION = "fw-v3";
+const CACHE_VERSION = "fw-v4";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const DYNAMIC_CACHE = `${CACHE_VERSION}-dynamic`;
 
@@ -89,6 +89,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Server status must always be live: network-only, never cached.
+  if (isNetworkOnlyApiRequest(url)) {
+    event.respondWith(networkOnly(request));
+    return;
+  }
+
   // Live API GETs (nav counters, processor status): Network-first, so a single
   // request returns fresh data; the cache is only used as offline fallback
   if (isLiveApiRequest(url)) {
@@ -111,6 +117,10 @@ function isStaticAsset(url) {
       url.pathname,
     ) || url.pathname.startsWith("/_nuxt/")
   );
+}
+
+function isNetworkOnlyApiRequest(url) {
+  return url.pathname === "/api/status" || url.pathname.endsWith("/api/status");
 }
 
 // Endpoints polled to detect changes: must not be served one generation late
@@ -137,6 +147,18 @@ async function cacheFirst(request, cacheName) {
   return response;
 }
 
+function offlineResponse() {
+  return new Response("Offline", { status: 503 });
+}
+
+async function networkOnly(request) {
+  try {
+    return await fetch(request);
+  } catch {
+    return offlineResponse();
+  }
+}
+
 // Network-first: try network, fall back to cache
 async function networkFirst(request, cacheName) {
   try {
@@ -148,7 +170,7 @@ async function networkFirst(request, cacheName) {
     return response;
   } catch {
     const cached = await caches.match(request);
-    return cached || new Response("Offline", { status: 503 });
+    return cached || offlineResponse();
   }
 }
 
@@ -164,7 +186,7 @@ async function staleWhileRevalidate(request, cacheName) {
       }
       return response;
     })
-    .catch(() => cached);
+    .catch(() => cached || offlineResponse());
 
   return cached || fetchPromise;
 }

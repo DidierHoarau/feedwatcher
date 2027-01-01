@@ -118,9 +118,10 @@
 </template>
 
 <script>
-import { find, findIndex } from "lodash";
+import { findBy, findIndexBy } from "~~/services/CollectionUtils";
 import axios from "axios";
 import Config from "~~/services/Config.ts";
+import { fetchServerStatus } from "~~/composables/useServerStatus";
 import { AuthService } from "~~/services/AuthService";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
 import { sourceDiagnosisText } from "~~/services/SourceHealthUI.ts";
@@ -179,10 +180,9 @@ export default {
         this.labels = res.data.labels;
       })
       .catch(handleError);
-    axios
-      .get(`${(await Config.get()).SERVER_URL}/status`)
-      .then((res) => {
-        this.podcastSearchEnabled = !!res.data.podcastSearchEnabled;
+    fetchServerStatus()
+      .then((status) => {
+        this.podcastSearchEnabled = !!status.podcastSearchEnabled;
       })
       .catch(() => {
         this.podcastSearchEnabled = false;
@@ -304,7 +304,7 @@ export default {
     },
     async onLabelSelected(label) {
       this.isSelectLabel = false;
-      if (!find(this.labels, { name: label.label })) {
+      if (!findBy(this.labels, { name: label.label })) {
         this.labels.push({ name: label.label });
       }
     },
@@ -312,7 +312,7 @@ export default {
       this.isSelectLabel = false;
     },
     async removeLabel(label) {
-      this.labels.splice(findIndex(this.labels, { name: label.name }), 1);
+      this.labels.splice(findIndexBy(this.labels, { name: label.name }), 1);
     },
     addLabel() {
       this.isSelectLabel = true;
@@ -349,15 +349,6 @@ h1 {
 }
 .source-health-status {
   margin-bottom: var(--space-xs);
-}
-.source-health-disabled {
-  color: var(--color-text-muted);
-}
-.source-health-failing {
-  color: var(--color-danger);
-}
-.source-health-stale {
-  color: var(--color-warning);
 }
 .source-health-line {
   margin-bottom: var(--space-2xs, 0.25rem);

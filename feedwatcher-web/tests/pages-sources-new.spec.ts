@@ -4,6 +4,7 @@ import axios from "axios";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import NewSourcePage from "~~/pages/sources/new.vue";
 import { SourcesStore } from "~~/stores/SourcesStore";
+import { resetServerStatus } from "~~/composables/useServerStatus";
 
 vi.mock("axios");
 
@@ -44,6 +45,7 @@ function mockStatusApi(overrides: Record<string, any> = {}) {
 
 describe("New Source page: add by URL", () => {
   beforeEach(() => {
+    resetServerStatus();
     vi.mocked(axios.get).mockReset();
     vi.mocked(axios.post).mockReset();
     pushSpy.mockReset();
@@ -94,6 +96,7 @@ describe("New Source page: add by URL", () => {
 
 describe("New Source page: newsletter mode", () => {
   beforeEach(() => {
+    resetServerStatus();
     vi.mocked(axios.get).mockReset();
     vi.mocked(axios.post).mockReset();
     pushSpy.mockReset();
@@ -123,6 +126,7 @@ describe("New Source page: newsletter mode", () => {
 
 describe("New Source page: feed discovery", () => {
   beforeEach(() => {
+    resetServerStatus();
     vi.mocked(axios.get).mockReset();
     vi.mocked(axios.post).mockReset();
     pushSpy.mockReset();

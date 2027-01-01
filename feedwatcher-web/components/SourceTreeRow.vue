@@ -91,18 +91,6 @@ const healthTitle = computed(() => sourceHealthTitle(props.row));
   opacity: 0.7;
 }
 
-.source-tree-health-disabled {
-  color: var(--color-text-muted);
-}
-
-.source-tree-health-failing {
-  color: var(--color-danger);
-}
-
-.source-tree-health-stale {
-  color: var(--color-warning);
-}
-
 .source-tree-count {
   font-weight: 600;
   font-size: var(--font-xs);

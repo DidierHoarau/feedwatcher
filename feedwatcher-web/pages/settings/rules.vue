@@ -30,13 +30,21 @@
           ></i>
           <div class="rule-separator"></div>
           <div>
-            <label for="pattern">
+            <label :for="'auto-read-pattern-' + index">
               Pattern (glob pattern)
-              <input type="text" v-model="rule.pattern" />
+              <input
+                :id="'auto-read-pattern-' + index"
+                type="text"
+                v-model="rule.pattern"
+              />
             </label>
-            <label for="firstname">
+            <label :for="'auto-read-age-' + index">
               Older than (days)
-              <input type="number" v-model="rule.ageDays" />
+              <input
+                :id="'auto-read-age-' + index"
+                type="number"
+                v-model="rule.ageDays"
+              />
             </label>
           </div>
         </div>
@@ -62,13 +70,21 @@
           ></i>
           <div class="rule-separator"></div>
           <div>
-            <label for="pattern">
+            <label :for="'auto-delete-pattern-' + index">
               Pattern (glob pattern)
-              <input type="text" v-model="rule.pattern" />
+              <input
+                :id="'auto-delete-pattern-' + index"
+                type="text"
+                v-model="rule.pattern"
+              />
             </label>
-            <label for="firstname">
+            <label :for="'auto-delete-age-' + index">
               Older than (days)
-              <input type="number" v-model="rule.ageDays" />
+              <input
+                :id="'auto-delete-age-' + index"
+                type="number"
+                v-model="rule.ageDays"
+              />
             </label>
           </div>
         </div>
@@ -85,7 +101,7 @@
 
 <script setup>
 import axios from "axios";
-import { find, findIndex } from "lodash";
+import { findBy, findIndexBy } from "~~/services/CollectionUtils";
 import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
@@ -123,7 +139,7 @@ async function saveRules() {
 }
 
 async function onRootSelected() {
-  const existingRule = find(rules.value.info, { isRoot: true });
+  const existingRule = findBy(rules.value.info, { isRoot: true });
   if (existingRule) {
     currentRule.value = existingRule;
   } else {
@@ -137,7 +153,7 @@ async function onRootSelected() {
 }
 
 async function onLabelSelected(source) {
-  const existingRule = find(rules.value.info, {
+  const existingRule = findBy(rules.value.info, {
     labelName: source.labelName,
   });
   if (existingRule) {
@@ -153,7 +169,7 @@ async function onLabelSelected(source) {
 }
 
 async function onSourceSelected(source) {
-  const existingRule = find(rules.value.info, { sourceId: source.sourceId });
+  const existingRule = findBy(rules.value.info, { sourceId: source.sourceId });
   if (existingRule) {
     currentRule.value = existingRule;
   } else {
@@ -176,14 +192,14 @@ async function addAutoDelete() {
 
 async function removeAutoArchive(pattern) {
   currentRule.value.autoRead.splice(
-    findIndex(currentRule.value.autoRead, { pattern }),
+    findIndexBy(currentRule.value.autoRead, { pattern }),
     1,
   );
 }
 
 async function removeAutoDelete(pattern) {
   currentRule.value.autoDelete.splice(
-    findIndex(currentRule.value.autoDelete, { pattern }),
+    findIndexBy(currentRule.value.autoDelete, { pattern }),
     1,
   );
 }

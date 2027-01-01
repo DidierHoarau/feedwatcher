@@ -51,7 +51,6 @@
 <script>
 import axios from "axios";
 import DOMPurify from "dompurify";
-import { marked } from "marked";
 import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService.ts";
 
@@ -61,14 +60,23 @@ export default {
       dashboardSearch: "",
       processorInfos: [],
       summary: null,
+      summaryHtml: "",
+      summaryRenderId: 0,
       loading: false,
       authenticated: false,
     };
   },
+  watch: {
+    summary: {
+      immediate: true,
+      handler(newSummary) {
+        this.renderSummary(newSummary?.summary || "");
+      },
+    },
+  },
   computed: {
     formattedSummary() {
-      if (!this.summary?.summary) return "";
-      return DOMPurify.sanitize(marked(this.summary.summary));
+      return this.summaryHtml;
     },
     summaryStaleMessage() {
       if (this.summary?.status !== "error") return "";
@@ -85,6 +93,16 @@ export default {
     },
   },
   methods: {
+    async renderSummary(markdown) {
+      const renderId = ++this.summaryRenderId;
+      if (!markdown) {
+        this.summaryHtml = "";
+        return;
+      }
+      const { marked } = await import("marked");
+      if (renderId !== this.summaryRenderId) return;
+      this.summaryHtml = DOMPurify.sanitize(marked(markdown));
+    },
     searchDashboard() {
       const pattern = this.dashboardSearch.trim();
       if (!pattern) return;

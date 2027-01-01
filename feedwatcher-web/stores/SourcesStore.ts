@@ -2,7 +2,7 @@ import { AuthService } from "~~/services/AuthService";
 import Config from "~~/services/Config";
 import { handleError } from "~~/services/EventBus";
 import axios from "axios";
-import { find, findIndex, sortBy } from "lodash";
+import { findBy, findIndexBy, sortByKeys } from "~~/services/CollectionUtils";
 import { PreferencesLabels } from "~~/services/PreferencesLabels";
 import {
   applyTreeVisibility,
@@ -64,13 +64,13 @@ export const SourcesStore = defineStore("SourcesStore", {
         return "All";
       }
       if (this.selectedSourceId !== "") {
-        const source = find(this.sources, {
+        const source = findBy(this.sources, {
           sourceId: this.selectedSourceId,
         }) as any;
         return source ? source.displayName : "";
       }
       if (this.selectedLabel !== "") {
-        const label = find(this.sources, {
+        const label = findBy(this.sources, {
           labelName: this.selectedLabel,
           isLabel: true,
         }) as any;
@@ -109,7 +109,7 @@ export const SourcesStore = defineStore("SourcesStore", {
         return;
       }
       if (this.selectedSourceId !== "") {
-        const position = findIndex(this.sources, {
+        const position = findIndexBy(this.sources, {
           sourceId: this.selectedSourceId,
         });
         if (position < 0) {
@@ -119,7 +119,7 @@ export const SourcesStore = defineStore("SourcesStore", {
         return;
       }
       if (this.selectedLabel !== "") {
-        const position = findIndex(this.sources, {
+        const position = findIndexBy(this.sources, {
           labelName: this.selectedLabel,
           isLabel: true,
         });
@@ -137,7 +137,7 @@ export const SourcesStore = defineStore("SourcesStore", {
           await AuthService.getAuthHeader(),
         )
         .then((res) => {
-          const sourcesData = sortBy(res.data.sourceLabels, [
+          const sourcesData = sortByKeys(res.data.sourceLabels, [
             "labelName",
             "sourceName",
           ]);

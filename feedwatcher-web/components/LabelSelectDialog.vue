@@ -59,7 +59,6 @@ const savedRow = {
 </script>
 
 <script>
-import * as _ from "lodash";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
 
 export default {
@@ -70,6 +69,7 @@ export default {
   data() {
     return {
       label: "",
+      sourcesUpdatedHandler: null,
     };
   },
 
@@ -78,9 +78,16 @@ export default {
       SourcesStore().selectedIndex = 0;
     }
     SourcesStore().fetch();
-    EventBus.on(EventTypes.SOURCES_UPDATED, (message) => {
+    this.sourcesUpdatedHandler = () => {
       SourcesStore().fetch();
-    });
+    };
+    EventBus.on(EventTypes.SOURCES_UPDATED, this.sourcesUpdatedHandler);
+  },
+  beforeUnmount() {
+    if (this.sourcesUpdatedHandler) {
+      EventBus.off(EventTypes.SOURCES_UPDATED, this.sourcesUpdatedHandler);
+      this.sourcesUpdatedHandler = null;
+    }
   },
   methods: {
     onSourceSelected(source, index) {
