@@ -90,6 +90,7 @@ import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
 import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
 import { isSafeHttpUrl } from "~~/services/SafeUrl";
+import { buildIframeSrcdoc } from "~~/services/IframeContent";
 
 export default {
   props: {
@@ -127,19 +128,15 @@ export default {
       return DOMPurify.sanitize(this.readerContent);
     },
     iframeSrcdoc() {
-      const isDark = (localStorage.getItem("UI_THEME") || "dark") === "dark";
-      const bg = isDark ? "#11191f" : "#ffffff";
-      const fg = isDark ? "#c2cfd6" : "#1a1a1a";
-      const linkColor = isDark ? "#6ea8fe" : "#1a56db";
-      const content = this.item?.content || "";
-      return `<!DOCTYPE html><html><head><style>
-        body { margin: 0; padding: 1em; font-family: sans-serif; font-size: 16px; word-break: break-word; overflow-wrap: break-word; background-color: ${bg}; color: ${fg}; }
-        img { max-width: 100%; height: auto; }
-        a { color: ${linkColor}; }
+      return buildIframeSrcdoc(this.item?.content, {
+        includeHeightScript: false,
+        bodyPadding: "1em",
+        fontSize: "16px",
+        extraCss: `
         pre { overflow-x: auto; }
         table { max-width: 100%; overflow-x: auto; display: block; }
-        iframe[src*="youtube"] { width: 100%; aspect-ratio: 16/9; height: auto; }
-      </style></head><body>${content}</body></html>`;
+        iframe[src*="youtube"] { width: 100%; aspect-ratio: 16/9; height: auto; }`,
+      });
     },
   },
   watch: {

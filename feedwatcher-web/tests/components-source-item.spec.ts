@@ -96,7 +96,8 @@ describe("SourceItem bookmark state", () => {
   });
 });
 
-describe("SourceItem tags", () => {  test("renders the item tags as chips on the card", () => {
+describe("SourceItem tags", () => {
+  test("renders the item tags as chips on the card", () => {
     const wrapper = mount(SourceItem, {
       props: { item: newItem({ tags: ["news", "deepwork"] }) },
     });
@@ -307,6 +308,43 @@ describe("SourceItem external open", () => {
     wrapper.vm.openItemExternal();
 
     expect(openSpy).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+});
+
+
+describe("SourceItem embedded content sanitization", () => {
+  test("sanitizes raw content before building the iframe srcdoc", () => {
+    const wrapper = mount(SourceItem, {
+      props: {
+        item: newItem({
+          content:
+            '<p>safe content</p><script>window.alert(1)</script><img src="https://example.com/a.png" onerror="window.alert(2)">',
+        }),
+      },
+    });
+
+    const srcdoc = wrapper.vm.iframeContent;
+    expect(srcdoc).toContain("<p>safe content</p>");
+    expect(srcdoc).not.toContain("window.alert");
+    expect(srcdoc).not.toContain("onerror");
+    expect(srcdoc).toContain("FW_IFRAME_HEIGHT");
+    wrapper.unmount();
+  });
+
+  test("keeps safe http(s) video iframes with a locked sandbox", () => {
+    const wrapper = mount(SourceItem, {
+      props: {
+        item: newItem({
+          content:
+            '<iframe src="https://www.youtube.com/embed/abc123" allowfullscreen></iframe>',
+        }),
+      },
+    });
+
+    const srcdoc = wrapper.vm.iframeContent;
+    expect(srcdoc).toContain("https://www.youtube.com/embed/abc123");
+    expect(srcdoc).toContain('sandbox="allow-scripts allow-presentation"');
     wrapper.unmount();
   });
 });

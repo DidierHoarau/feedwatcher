@@ -128,8 +128,10 @@ describe("useItemKeyboardNav", () => {
     wrapper.unmount();
   });
 
-  test("s saves and unsaves the active item", async () => {
+  test("s saves and unsaves the active item and emits ITEMS_UPDATED", async () => {
     const item = newItem({ isSaved: false });
+    const updated = vi.fn();
+    EventBus.on(EventTypes.ITEMS_UPDATED, updated);
     const wrapper = mountComposable([item]);
     stubCard("item-1");
 
@@ -143,6 +145,7 @@ describe("useItemKeyboardNav", () => {
       expect.anything(),
     );
     expect(item.isSaved).toBe(true);
+    expect(updated).toHaveBeenCalledTimes(1);
 
     pressKey("s");
     await flushPromises();
@@ -151,6 +154,8 @@ describe("useItemKeyboardNav", () => {
       expect.anything(),
     );
     expect(item.isSaved).toBe(false);
+    expect(updated).toHaveBeenCalledTimes(2);
+    EventBus.off(EventTypes.ITEMS_UPDATED, updated);
     wrapper.unmount();
   });
 

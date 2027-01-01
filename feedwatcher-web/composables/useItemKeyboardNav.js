@@ -101,6 +101,7 @@ export function useItemKeyboardNav({ getItems }) {
     await request
       .then(() => {
         item.isSaved = saving;
+        EventBus.emit(EventTypes.ITEMS_UPDATED, {});
       })
       .catch(handleError);
   }

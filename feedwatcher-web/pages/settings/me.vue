@@ -64,13 +64,20 @@
       <div class="preference-row">
         <div class="preference-label">
           <i class="bi bi-moon-stars"></i>
-          <span>Dark Mode</span>
+          <span>Theme</span>
         </div>
         <div class="preference-control">
-          <button @click="toggleTheme" class="icon-btn">
-            <i :class="isDark ? 'bi bi-sun-fill' : 'bi bi-moon-fill'"></i>
-            {{ isDark ? "Light" : "Dark" }}
-          </button>
+          <select
+            v-model="themePreference"
+            @change="setTheme(themePreference)"
+            class="preference-select"
+            data-test="theme-select"
+            aria-label="Theme"
+          >
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
         </div>
       </div>
 
@@ -84,6 +91,7 @@
             v-model="uiScale"
             @change="changeUiScale"
             class="preference-select"
+            data-test="ui-scale-select"
           >
             <option value="auto">Automatic (smaller on phones)</option>
             <option value="compact">Compact (85%)</option>
@@ -162,26 +170,21 @@ import {
   LoginCodesServiceCreate,
   LoginCodesIsAvailable,
 } from "~~/services/LoginCodes";
+import { useTheme } from "@devopsplaybook.io/common-web/composables/useTheme";
 
 export default {
   components: {
     NotificationsSettings,
     AuthorizeDeviceCard,
   },
+  setup() {
+    const { preference, setTheme } = useTheme();
+    return { themePreference: preference, setTheme };
+  },
   data() {
-    let isDark = false;
-    const storedTheme = localStorage.getItem("UI_THEME");
-    if (storedTheme === "dark" || storedTheme === "light") {
-      isDark = storedTheme === "dark";
-    } else {
-      isDark =
-        window.matchMedia &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches;
-    }
     return {
       user: {},
       isChangePasswordStarted: false,
-      isDark,
       autoMarkRead: PreferencesService.isAutoMarkReadEnabled(),
       openDetailsMode: PreferencesService.getOpenDetailsMode(),
       openLinksMode: PreferencesService.getOpenLinksMode(),
@@ -224,8 +227,7 @@ export default {
       }
     },
     async logout() {
-      AuthService.removeToken();
-      AuthenticationStore().isAuthenticated = false;
+      await AuthService.logout();
       useRouter().push({ path: "/login" });
     },
     changePasswordStart(enable) {
@@ -240,9 +242,6 @@ export default {
     },
     changeUiScale() {
       PreferencesService.setUiScale(this.uiScale);
-    },
-    toggleTheme() {
-      PreferencesService.toggleTheme(this);
     },
     toggleAutoMarkRead() {
       this.autoMarkRead = PreferencesService.toggleAutoMarkRead();

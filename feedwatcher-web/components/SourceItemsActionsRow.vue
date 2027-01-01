@@ -109,7 +109,7 @@ import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
 import { Timeout } from "~~/services/Timeout";
-import { debounce } from "lodash";
+import { useDebouncedCallback } from "~~/composables/useDebouncedSearch";
 
 const props = defineProps({
   filterPlaceholder: { type: String, required: true },
@@ -144,9 +144,13 @@ const readStatusTitles = {
   read: "Currently showing read only — show unread items only",
 };
 
-const onSearchInput = debounce(function () {
+const debouncedSearchInput = useDebouncedCallback(() => {
   sourceItemsStore.setSearchPattern(searchText.value);
 }, 300);
+
+function onSearchInput() {
+  debouncedSearchInput.run();
+}
 
 watch(searchText, () => {
   onSearchInput();

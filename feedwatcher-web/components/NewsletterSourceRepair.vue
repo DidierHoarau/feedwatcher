@@ -75,6 +75,7 @@
 <script>
 import axios from "axios";
 import Config from "~~/services/Config.ts";
+import { fetchServerStatus } from "~~/composables/useServerStatus";
 import { AuthService } from "~~/services/AuthService";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
 
@@ -93,8 +94,8 @@ export default {
   },
   async mounted() {
     try {
-      const res = await axios.get(`${(await Config.get()).SERVER_URL}/status`);
-      this.enabled = !!res.data.newsletterEnabled;
+      const status = await fetchServerStatus();
+      this.enabled = !!status.newsletterEnabled;
     } catch {
       this.enabled = false;
     }

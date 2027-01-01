@@ -4,6 +4,7 @@ import axios from "axios";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import NewsletterSourceRepair from "~~/components/NewsletterSourceRepair.vue";
 import { EventBus, EventTypes } from "~~/services/EventBus";
+import { resetServerStatus } from "~~/composables/useServerStatus";
 
 vi.mock("axios");
 
@@ -52,6 +53,7 @@ function mockStatus(enabled: boolean) {
 
 describe("NewsletterSourceRepair", () => {
   beforeEach(() => {
+    resetServerStatus();
     vi.mocked(axios.get).mockReset();
     vi.mocked(axios.post).mockReset();
     vi.mocked(axios.post).mockResolvedValue({ data: DRY_RUN_REPORT } as any);

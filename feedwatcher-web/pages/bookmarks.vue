@@ -12,34 +12,16 @@
       filter-placeholder="Filter bookmarks…"
     />
     <div id="sources-items-list">
-      <div id="sources-items-list-page">
-        <div
-          class="item-list-card"
-          v-for="sourceItem in sourceItemsStore.sourceItems"
-          v-bind:key="sourceItem.id"
-          v-bind:data-kb-card="sourceItem.id"
-        >
-          <LazySourceItem
-            class="fade-in-fast item-list-card"
-            :item="sourceItem"
-          />
-        </div>
-        <div id="sources-items-list-page-next">
-          <Loading v-if="sourceItemsStore.loading" />
-          <span
-            v-if="
-              sourceItemsStore.sourceItems.length == 0 &&
-              !sourceItemsStore.loading
-            "
-            >No items</span
-          >
-        </div>
-      </div>
+      <SourceItemsList
+        :items="sourceItemsStore.sourceItems"
+        :loading="sourceItemsStore.loading"
+      />
     </div>
   </SourceItemsLayout>
 </template>
 
 <script setup>
+import SourceItemsList from "~~/components/SourceItemsList.vue";
 const sourceItemsStore = SourceItemsStore();
 const filterStatus = ref("all");
 const { onSourceSelected, onLabelSelected, onRootSelected } =

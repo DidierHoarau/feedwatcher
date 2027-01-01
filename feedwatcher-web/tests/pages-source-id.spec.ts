@@ -6,6 +6,7 @@ import SourceIdPage from "~~/pages/sources/[sourceId].vue";
 import SourceUrlFinder from "~~/components/SourceUrlFinder.vue";
 import { SourcesStore } from "~~/stores/SourcesStore";
 import { EventBus, EventTypes } from "~~/services/EventBus";
+import { resetServerStatus } from "~~/composables/useServerStatus";
 
 vi.mock("axios");
 
@@ -30,6 +31,7 @@ async function mountPage() {
 
 describe("Update Source page label handling (M18)", () => {
   beforeEach(() => {
+    resetServerStatus();
     vi.mocked(axios.get).mockReset();
     vi.mocked(axios.get).mockImplementation((url: string) => {
       if (url.endsWith("/sources/source-1/labels")) {
@@ -88,6 +90,7 @@ describe("Update Source page URL handling", () => {
   let emitSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    resetServerStatus();
     vi.mocked(axios.get).mockReset();
     vi.mocked(axios.get).mockImplementation((url: string) => {
       if (url.endsWith("/sources/source-1/labels")) {
@@ -281,6 +284,7 @@ describe("Update Source page: guided recovery", () => {
   }
 
   beforeEach(() => {
+    resetServerStatus();
     mockSourceApi(FAILING_SOURCE);
   });
 

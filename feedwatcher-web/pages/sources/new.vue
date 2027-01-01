@@ -136,13 +136,14 @@
 
 <script setup>
 import axios from "axios";
-import { debounce } from "lodash";
 import { ref } from "vue";
 import SourceUrlFinder from "~~/components/SourceUrlFinder.vue";
 import NewsletterCatalogue from "~~/components/NewsletterCatalogue.vue";
 import Config from "~~/services/Config.ts";
+import { fetchServerStatus } from "~~/composables/useServerStatus";
 import { AuthService } from "~~/services/AuthService";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
+import { useDebouncedSearch } from "~~/composables/useDebouncedSearch";
 
 const router = useRouter();
 const sourcesStore = SourcesStore();
@@ -206,9 +207,10 @@ const searchError = ref("");
 const lastSearchTerm = ref("");
 const addingUrl = ref("");
 
-const debouncedSearch = debounce(async function (term) {
+const podcastSearch = useDebouncedSearch(async ([term], { signal, isCurrent }) => {
   if (!term || term.trim().length < 2) {
     searchResults.value = [];
+    searching.value = false;
     searchDone.value = false;
     searchError.value = "";
     return;
@@ -222,20 +224,24 @@ const debouncedSearch = debounce(async function (term) {
       {
         params: { q: term.trim() },
         ...(await AuthService.getAuthHeader()),
+        signal,
       },
     );
+    if (!isCurrent()) return;
     searchResults.value = res.data.feeds || [];
   } catch (err) {
+    if (!isCurrent()) return;
     searchResults.value = [];
     searchError.value =
       err.response?.data?.error || err.message || "Search failed";
   }
+  if (!isCurrent()) return;
   searching.value = false;
   searchDone.value = true;
 }, 400);
 
 function onSearchInput() {
-  debouncedSearch(searchTerm.value);
+  podcastSearch.run(searchTerm.value);
 }
 
 function isAlreadyAdded(url) {
@@ -273,9 +279,9 @@ function truncate(text, maxLen) {
 onMounted(async () => {
   sourcesStore.fetch();
   try {
-    const res = await axios.get(`${(await Config.get()).SERVER_URL}/status`);
-    podcastSearchEnabled.value = !!res.data.podcastSearchEnabled;
-    newsletterEnabled.value = !!res.data.newsletterEnabled;
+    const status = await fetchServerStatus();
+    podcastSearchEnabled.value = !!status.podcastSearchEnabled;
+    newsletterEnabled.value = !!status.newsletterEnabled;
   } catch {
     podcastSearchEnabled.value = false;
     newsletterEnabled.value = false;

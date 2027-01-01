@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import axios from "axios";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import LabelSelectDialog from "~~/components/LabelSelectDialog.vue";
+import { EventBus, EventTypes } from "~~/services/EventBus";
 import { SourceItemsStore } from "~~/stores/SourceItemsStore";
 import { SourcesStore } from "~~/stores/SourcesStore";
 
@@ -149,5 +150,24 @@ describe("LabelSelectDialog (M18)", () => {
 
     await wrapper.findAll("button")[1].trigger("click");
     expect(wrapper.emitted("onLabelSelectCancel")).toEqual([[{}]]);
+  });
+
+  test("removes its SOURCES_UPDATED listener on unmount", async () => {
+    const onSpy = vi.spyOn(EventBus, "on");
+    const offSpy = vi.spyOn(EventBus, "off");
+    const wrapper = mount(LabelSelectDialog, {
+      global: { plugins: [newPinia()] },
+    });
+    await flushPromises();
+
+    const handler = onSpy.mock.calls.find(
+      ([type]) => type === EventTypes.SOURCES_UPDATED,
+    )?.[1];
+    expect(handler).toBeTypeOf("function");
+
+    wrapper.unmount();
+    expect(offSpy).toHaveBeenCalledWith(EventTypes.SOURCES_UPDATED, handler);
+    onSpy.mockRestore();
+    offSpy.mockRestore();
   });
 });

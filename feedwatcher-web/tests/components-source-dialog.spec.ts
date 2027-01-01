@@ -85,6 +85,23 @@ describe("SourceDialog reader view", () => {
     expect(wrapper.html()).not.toContain("<script>");
   });
 
+  test("sanitizes raw summary content before building the iframe srcdoc", async () => {
+    const wrapper = await mountDialog({
+      item: newItem({
+        content:
+          '<p>safe summary</p><script>window.alert(1)</script><img src="x" onerror="window.alert(2)"><iframe src="https://www.youtube.com/embed/abc"></iframe>',
+      }),
+    });
+
+    const srcdoc = wrapper
+      .find("iframe.source-dialog-frame")
+      .attributes("srcdoc");
+    expect(srcdoc).toContain("safe summary");
+    expect(srcdoc).toContain("https://www.youtube.com/embed/abc");
+    expect(srcdoc).not.toContain("window.alert");
+    expect(srcdoc).not.toContain("onerror");
+  });
+
   test("returns to the summary with Show Summary and offers Reader again", async () => {
     vi.mocked(axios.post).mockResolvedValue({
       data: { title: "T", content: READER_HTML },

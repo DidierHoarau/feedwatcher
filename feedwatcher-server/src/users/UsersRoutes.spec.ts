@@ -1,6 +1,6 @@
 import Fastify, { FastifyInstance, FastifyServerOptions } from "fastify";
 import { UsersRoutes } from "./UsersRoutes";
-import { AuthGetUserSession } from "./Auth";
+import { AuthGetSessionStartedAt, AuthGenerateJWT, AuthGetUserSession } from "./Auth";
 import { loginRateLimiter } from "./LoginRateLimiter";
 import { ProxyTrustParse } from "../ProxyTrust";
 import {
@@ -104,6 +104,56 @@ describe("UsersRoutes", () => {
     });
     expect(response.statusCode).toBe(201);
     expect(JSON.parse(response.body).token).toBe("jwt-token");
+  });
+
+  test("refreshes an authenticated session through /session/refresh", async () => {
+    jest.mocked(AuthGetUserSession).mockResolvedValue({
+      isAuthenticated: true,
+      userId: "user-1",
+    });
+    jest.mocked(UsersDataGet).mockResolvedValue({
+      id: "user-1",
+      name: "alice",
+    } as any);
+    jest.mocked(AuthGetSessionStartedAt).mockReturnValue(1700000000);
+
+    const response = await fastify.inject({
+      method: "POST",
+      url: "/session/refresh",
+      payload: {},
+    });
+    expect(response.statusCode).toBe(201);
+    expect(JSON.parse(response.body).token).toBe("jwt-token");
+    expect(AuthGenerateJWT).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "user-1" }),
+      1700000000,
+    );
+  });
+
+  test("rejects /session/refresh without an authenticated session", async () => {
+    const response = await fastify.inject({
+      method: "POST",
+      url: "/session/refresh",
+      payload: {},
+    });
+    expect(response.statusCode).toBe(403);
+    expect(AuthGenerateJWT).not.toHaveBeenCalled();
+  });
+
+  test("returns 401 when refreshing a deleted user's session (M1)", async () => {
+    jest.mocked(AuthGetUserSession).mockResolvedValue({
+      isAuthenticated: true,
+      userId: "deleted-user",
+    });
+    jest.mocked(UsersDataGet).mockResolvedValue(null);
+
+    const response = await fastify.inject({
+      method: "POST",
+      url: "/session/refresh",
+      payload: {},
+    });
+    expect(response.statusCode).toBe(401);
+    expect(AuthGenerateJWT).not.toHaveBeenCalled();
   });
 
   test("throttles repeated session attempts from one ip with 429 (M10)", async () => {

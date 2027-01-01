@@ -11,7 +11,7 @@
       <i class="bi bi-hourglass-split blink" v-if="processing"></i>
     </button>
     <div
-      v-for="sourcesImport in sourcesImports"
+      v-for="(sourcesImport, index) in sourcesImports"
       v-bind:key="sourcesImport.source.name"
       class="source-import"
     >
@@ -19,8 +19,8 @@
         <input
           type="checkbox"
           v-model="sourcesImport.checked"
-          id="terms"
-          name="terms"
+          :id="'source-import-' + index"
+          :name="'source-import-' + index"
           :disabled="processing || sourcesImport.imported"
         />
       </div>
@@ -53,14 +53,9 @@
   </div>
 </template>
 
-<script setup>
-const sourceItemsStore = SourceItemsStore();
-const userProcessorInfoStore = UserProcessorInfoStore();
-</script>
-
 <script>
 import axios from "axios";
-import { find } from "lodash";
+import { findBy } from "~~/services/CollectionUtils";
 import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
@@ -122,7 +117,7 @@ export default {
             if (source.existingSourceId) {
               imported = true;
             } else if (
-              find(sourcesExisting, { info: { url: source.info.url } })
+              findBy(sourcesExisting, { info: { url: source.info.url } })
             ) {
               imported = true;
             }

@@ -2,6 +2,7 @@ import axios from "axios";
 import Config from "~~/services/Config";
 import { AuthService } from "~~/services/AuthService";
 import { EventBus, EventTypes } from "~~/services/EventBus";
+import { formatTime } from "~~/services/FormatTime";
 import {
   PreferencesService,
   PODCAST_PLAYBACK_SPEEDS,
@@ -154,8 +155,10 @@ export const PodcastPlayerStore = defineStore("PodcastPlayerStore", {
       this.seek(this.currentTime - delta);
     },
 
-    stop(): void {
-      this._maybeSavePlayback(true);
+    stop(savePlayback: boolean = true): void {
+      if (savePlayback) {
+        this._maybeSavePlayback(true);
+      }
       this._stopTimer();
       if (this._audio) {
         this._audio.pause();
@@ -303,16 +306,7 @@ export const PodcastPlayerStore = defineStore("PodcastPlayerStore", {
   },
 });
 
-export function formatTime(seconds: number): string {
-  if (!seconds || isNaN(seconds)) return "0:00";
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  if (h > 0) {
-    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  }
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
+export { formatTime };
 
 if (import.meta.hot) {
   import.meta.hot.accept(acceptHMRUpdate(PodcastPlayerStore, import.meta.hot));

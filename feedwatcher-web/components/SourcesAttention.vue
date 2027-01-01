@@ -183,19 +183,4 @@ async function resumeFetching(source) {
   font-size: var(--font-sm);
 }
 
-.source-health {
-  opacity: 0.7;
-}
-
-.source-health-disabled {
-  color: var(--color-text-muted);
-}
-
-.source-health-failing {
-  color: var(--color-danger);
-}
-
-.source-health-stale {
-  color: var(--color-warning);
-}
 </style>

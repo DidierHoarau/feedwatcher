@@ -5,6 +5,7 @@ import axios from "axios";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import NewsletterCatalogue from "~~/components/NewsletterCatalogue.vue";
 import { SourcesStore } from "~~/stores/SourcesStore";
+import { resetServerStatus } from "~~/composables/useServerStatus";
 
 vi.mock("axios");
 
@@ -131,6 +132,7 @@ function mockApi(options: MockOptions = {}) {
 
 describe("NewsletterCatalogue", () => {
   beforeEach(() => {
+    resetServerStatus();
     vi.mocked(axios.get).mockReset();
     vi.mocked(axios.put).mockReset();
     vi.mocked(axios.post).mockReset();

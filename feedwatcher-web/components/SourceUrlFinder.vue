@@ -114,11 +114,11 @@
 
 <script setup>
 import axios from "axios";
-import { debounce } from "lodash";
 import { ref } from "vue";
 import Config from "~~/services/Config.ts";
 import { AuthService } from "~~/services/AuthService";
 import { handleError, EventBus, EventTypes } from "~~/services/EventBus";
+import { useDebouncedSearch } from "~~/composables/useDebouncedSearch";
 
 const props = defineProps({
   confirmLabel: { type: String, required: true },
@@ -200,35 +200,43 @@ async function confirmSelection() {
   confirming.value = false;
 }
 
-const debouncedPodcastSearch = debounce(async function (term) {
-  if (!term || term.trim().length < 2) {
-    podcastResults.value = [];
-    podcastSearchDone.value = false;
+const podcastSearch = useDebouncedSearch(
+  async ([term], { signal, isCurrent }) => {
+    if (!term || term.trim().length < 2) {
+      podcastResults.value = [];
+      podcastSearching.value = false;
+      podcastSearchDone.value = false;
+      podcastError.value = "";
+      return;
+    }
+    podcastSearching.value = true;
     podcastError.value = "";
-    return;
-  }
-  podcastSearching.value = true;
-  podcastError.value = "";
-  try {
-    const res = await axios.get(
-      `${(await Config.get()).SERVER_URL}/sources/search`,
-      {
-        params: { q: term.trim() },
-        ...(await AuthService.getAuthHeader()),
-      },
-    );
-    podcastResults.value = res.data.feeds || [];
-  } catch (err) {
-    podcastResults.value = [];
-    podcastError.value =
-      err.response?.data?.error || err.message || "Search failed";
-  }
-  podcastSearching.value = false;
-  podcastSearchDone.value = true;
-}, 400);
+    try {
+      const res = await axios.get(
+        `${(await Config.get()).SERVER_URL}/sources/search`,
+        {
+          params: { q: term.trim() },
+          ...(await AuthService.getAuthHeader()),
+          signal,
+        },
+      );
+      if (!isCurrent()) return;
+      podcastResults.value = res.data.feeds || [];
+    } catch (err) {
+      if (!isCurrent()) return;
+      podcastResults.value = [];
+      podcastError.value =
+        err.response?.data?.error || err.message || "Search failed";
+    }
+    if (!isCurrent()) return;
+    podcastSearching.value = false;
+    podcastSearchDone.value = true;
+  },
+  400,
+);
 
 function onPodcastSearchInput() {
-  debouncedPodcastSearch(podcastTerm.value);
+  podcastSearch.run(podcastTerm.value);
 }
 
 function formatItemDate(value) {
