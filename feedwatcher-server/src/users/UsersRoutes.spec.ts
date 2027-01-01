@@ -411,7 +411,7 @@ describe("UsersRoutes", () => {
     [{ newsletter: [] }, "array newsletter"],
     [{ newsletter: { ignoredFeedIds: "nope" } }, "non-array ignore list"],
     [{ newsletter: { ignoredFeedIds: { a: 1 } } }, "object ignore list"],
-  ])("rejects an invalid newsletter setting with 400 (%s)", async (settings, description) => {
+  ])("rejects an invalid newsletter setting with 400 (%s)", async (settings, _description) => {
     jest.mocked(AuthGetUserSession).mockResolvedValue({
       isAuthenticated: true,
       userId: "user-1",
@@ -526,6 +526,152 @@ describe("UsersRoutes", () => {
 
     expect(response.statusCode).toBe(403);
     expect(UsersDataUpdate).not.toHaveBeenCalled();
+  });
+
+  test("rejects an empty body on POST /session with 400", async () => {
+    const response = await fastify.inject({
+      method: "POST",
+      url: "/session",
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
+  test("rejects an empty body on POST / with 400 (M7)", async () => {
+    const response = await fastify.inject({
+      method: "POST",
+      url: "/",
+    });
+    expect(response.statusCode).toBe(400);
+    expect(UsersDataAdd).not.toHaveBeenCalled();
+  });
+
+  test("rejects an empty body on PUT /password with 400 (M7)", async () => {
+    jest.mocked(AuthGetUserSession).mockResolvedValue({
+      isAuthenticated: true,
+      userId: "user-1",
+    });
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/password",
+    });
+    expect(response.statusCode).toBe(400);
+    expect(UsersDataUpdate).not.toHaveBeenCalled();
+  });
+
+  test("returns 403 on PUT /password when the user no longer exists (M7)", async () => {
+    jest.mocked(AuthGetUserSession).mockResolvedValue({
+      isAuthenticated: true,
+      userId: "deleted-user",
+    });
+    jest.mocked(UsersDataGet).mockResolvedValue(null);
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/password",
+      payload: { password: "new-password", passwordOld: "old-password" },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(UsersDataUpdate).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [{ settings: null }, "null settings"],
+    [{ settings: [] }, "array settings"],
+    [{}, "missing settings"],
+  ])("rejects invalid PUT /settings payload with 400 (%s)", async (payload, _description) => {
+    jest.mocked(AuthGetUserSession).mockResolvedValue({
+      isAuthenticated: true,
+      userId: "user-1",
+    });
+    jest.mocked(UsersDataGet).mockResolvedValue({
+      id: "user-1",
+      name: "alice",
+    } as any);
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/settings",
+      payload,
+    });
+    expect(response.statusCode).toBe(400);
+    expect(UsersDataUpdateSettings).not.toHaveBeenCalled();
+  });
+
+  test("rejects a JSON null body on PUT /settings with 400 (M7)", async () => {
+    jest.mocked(AuthGetUserSession).mockResolvedValue({
+      isAuthenticated: true,
+      userId: "user-1",
+    });
+    jest.mocked(UsersDataGet).mockResolvedValue({
+      id: "user-1",
+      name: "alice",
+    } as any);
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/settings",
+      payload: "null",
+      headers: { "content-type": "application/json" },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(UsersDataUpdateSettings).not.toHaveBeenCalled();
+  });
+
+  test("concurrent bootstrap requests create at most one admin (M6)", async () => {
+    const users: any[] = [];
+    jest.mocked(UsersDataList).mockImplementation(async () => users.slice());
+    jest
+      .mocked(UsersDataGetByName)
+      .mockImplementation(
+        async (_span, name) => users.find((u) => u.name === name) || null,
+      );
+    jest.mocked(UsersDataAdd).mockImplementation(async (_span, user) => {
+      users.push(user);
+    });
+
+    const [first, second] = await Promise.all([
+      fastify.inject({
+        method: "POST",
+        url: "/",
+        payload: { name: "alice", password: "secret1234" },
+      }),
+      fastify.inject({
+        method: "POST",
+        url: "/",
+        payload: { name: "bob", password: "secret1234" },
+      }),
+    ]);
+
+    expect([first.statusCode, second.statusCode].sort()).toEqual([201, 403]);
+    expect(UsersDataAdd).toHaveBeenCalledTimes(1);
+    expect(users).toHaveLength(1);
+  });
+
+  test("concurrent duplicate-name bootstrap requests only add once (M6)", async () => {
+    const users: any[] = [];
+    jest.mocked(UsersDataList).mockImplementation(async () => users.slice());
+    jest
+      .mocked(UsersDataGetByName)
+      .mockImplementation(
+        async (_span, name) => users.find((u) => u.name === name) || null,
+      );
+    jest.mocked(UsersDataAdd).mockImplementation(async (_span, user) => {
+      users.push(user);
+    });
+
+    const [first, second] = await Promise.all([
+      fastify.inject({
+        method: "POST",
+        url: "/",
+        payload: { name: "alice", password: "secret1234" },
+      }),
+      fastify.inject({
+        method: "POST",
+        url: "/",
+        payload: { name: "alice", password: "secret1234" },
+      }),
+    ]);
+
+    expect([first.statusCode, second.statusCode].filter((s) => s === 201)).toHaveLength(1);
+    expect(UsersDataAdd).toHaveBeenCalledTimes(1);
+    expect(users).toHaveLength(1);
   });
 
   test("rejects a missing settings body with 400 (N1)", async () => {

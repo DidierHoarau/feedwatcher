@@ -6,7 +6,7 @@ import {
   ProcessorsCheckSource,
   ProcessorsFetchSourceItems,
 } from "../procesors/Processors";
-import { AuthGetUserSession } from "../users/Auth";
+import { RequireAuthenticatedUser } from "../users/AuthRoute";
 import { UsersDataGet } from "../users/UsersData";
 import { PromisePool } from "../utils-std-ts/PromisePool";
 import {
@@ -142,9 +142,9 @@ export class NewsletterRoutes {
       Querystring: CatalogueQuery;
     }
     fastify.get<GetCatalogue>("/", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const config = ConfigGet();
       if (!String(config.NEWSLETTER_URL ?? "").trim()) {
@@ -195,9 +195,9 @@ export class NewsletterRoutes {
       Body: SubscribeBody;
     }
     fastify.post<PostSubscribe>("/subscribe", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const subscribeDeadlineAt = Date.now() + subscribeDeadlineMs;
       const body: any = req.body || {};
@@ -425,9 +425,9 @@ export class NewsletterRoutes {
       };
     }
     fastify.post<PostRepair>("/repair", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const config = ConfigGet();
       if (!String(config.NEWSLETTER_URL ?? "").trim()) {

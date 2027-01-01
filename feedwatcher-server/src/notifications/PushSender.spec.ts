@@ -195,11 +195,11 @@ describe("PushSenderSendToUser", () => {
     jest.mocked(webpush.sendNotification).mockResolvedValue(undefined);
     await PushSenderInit(span, newConfig("cfg-public", "cfg-private"));
 
-    const sent = await PushSenderSendToUser(span, "user-1", {
+    const result = await PushSenderSendToUser(span, "user-1", {
       title: "Hello",
     });
 
-    expect(sent).toBe(2);
+    expect(result).toEqual({ sent: 2, failed: 0 });
     expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
     expect(
       jest.mocked(webpush.sendNotification).mock.calls[0][1]
@@ -225,9 +225,9 @@ describe("PushSenderSendToUser", () => {
     jest.mocked(webpush.sendNotification).mockResolvedValue(undefined);
     await PushSenderInit(span, newConfig("cfg-public", "cfg-private"));
 
-    const sent = await PushSenderSendToUser(span, "user-1", {});
+    const result = await PushSenderSendToUser(span, "user-1", {});
 
-    expect(sent).toBe(1);
+    expect(result).toEqual({ sent: 1, failed: 0 });
     expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
     expect(
       jest.mocked(webpush.sendNotification).mock.calls[0][0]
@@ -249,9 +249,9 @@ describe("PushSenderSendToUser", () => {
     );
     await PushSenderInit(span, newConfig("cfg-public", "cfg-private"));
 
-    const sent = await PushSenderSendToUser(span, "user-1", {});
+    const result = await PushSenderSendToUser(span, "user-1", {});
 
-    expect(sent).toBe(0);
+    expect(result).toEqual({ sent: 0, failed: 0 });
     expect(PushSubscriptionsDataDelete).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
@@ -280,9 +280,9 @@ describe("PushSenderSendToUser", () => {
       .mockResolvedValueOnce(undefined as any);
     await PushSenderInit(span, newConfig("cfg-public", "cfg-private"));
 
-    const sent = await PushSenderSendToUser(span, "user-1", {});
+    const result = await PushSenderSendToUser(span, "user-1", {});
 
-    expect(sent).toBe(1);
+    expect(result).toEqual({ sent: 1, failed: 1 });
     expect(PushSubscriptionsDataDelete).not.toHaveBeenCalled();
   });
 
@@ -292,9 +292,9 @@ describe("PushSenderSendToUser", () => {
       .mockRejectedValue(new Error("database unavailable"));
     await PushSenderInit(span, newConfig("", ""));
 
-    const sent = await PushSenderSendToUser(span, "user-1", { title: "x" });
+    const result = await PushSenderSendToUser(span, "user-1", { title: "x" });
 
-    expect(sent).toBe(0);
+    expect(result).toEqual({ sent: 0, failed: 0 });
     expect(PushSubscriptionsDataListForUser).not.toHaveBeenCalled();
     expect(webpush.sendNotification).not.toHaveBeenCalled();
   });

@@ -1,4 +1,5 @@
 import { FastifyInstance, RequestGenericInterface } from "fastify";
+import rateLimit from "@fastify/rate-limit";
 import { SearchItemsOptions } from "../model/SearchItemsOptions";
 import { SourceItemStatus } from "../model/SourceItemStatus";
 import { SourcesDataGet } from "./SourcesData";
@@ -20,28 +21,35 @@ import {
   PodcastPlaybackDataGetForItem,
   PodcastPlaybackDataSetForItem,
 } from "./PodcastPlaybackData";
-import { AuthGetUserSession } from "../users/Auth";
+import { RequireAuthenticatedUser } from "../users/AuthRoute";
 import { OTelRequestSpan } from "../OTelContext";
 import { UrlSafetyError } from "../utils-std-ts/UrlSafety";
 import { ItemReaderExtract } from "./ItemReader";
+import { rateLimitKeyGenerator } from "../utils-std-ts/RateLimit";
 
 // 1000 placeholders stays well below SQLite's bound-parameter limit; the web
 // mark-all-read flow batches its requests to stay within it.
 export const ITEMS_STATUS_MAX_IDS = 1000;
+export const ITEMS_FETCH_URL_RATE_LIMIT = 10;
 
 export class ItemsRoutes {
   //
   public async getRoutes(fastify: FastifyInstance): Promise<void> {
     //
+    await fastify.register(rateLimit, {
+      global: false,
+      keyGenerator: rateLimitKeyGenerator,
+    });
+
     interface GetItemIdRequest extends RequestGenericInterface {
       Params: {
         itemId: string;
       };
     }
     fastify.get<GetItemIdRequest>("/:itemId", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const sourceItem = await SourceItemsDataGetForUser(
         OTelRequestSpan(req),
@@ -69,9 +77,9 @@ export class ItemsRoutes {
     });
 
     fastify.get("/tags", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const tags = await ItemTagsDataListForUser(
         OTelRequestSpan(req),
@@ -86,9 +94,9 @@ export class ItemsRoutes {
       };
     }
     fastify.get<GetItemIdTagsRequest>("/:itemId/tags", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const sourceItem = await SourceItemsDataGetForUser(
         OTelRequestSpan(req),
@@ -129,24 +137,19 @@ export class ItemsRoutes {
       "/:itemId/tags",
       { schema: { body: tagsBodySchema } },
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
-        const sourceItem = await SourceItemsDataGetForUser(
-          OTelRequestSpan(req),
-          req.params.itemId,
-          userSession.userId,
-        );
-        if (!sourceItem) {
-          return res.status(404).send({ error: "Item Not Found" });
-        }
-        await ItemTagsDataSetForItem(
+        const applied = await ItemTagsDataSetForItem(
           OTelRequestSpan(req),
           req.params.itemId,
           userSession.userId,
           req.body.tags,
         );
+        if (!applied) {
+          return res.status(404).send({ error: "Item Not Found" });
+        }
         const tags = await ItemTagsDataGetForItem(
           OTelRequestSpan(req),
           req.params.itemId,
@@ -164,9 +167,9 @@ export class ItemsRoutes {
     fastify.get<GetItemIdPlaybackRequest>(
       "/:itemId/playback",
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
         const sourceItem = await SourceItemsDataGetForUser(
           OTelRequestSpan(req),
@@ -210,25 +213,20 @@ export class ItemsRoutes {
       "/:itemId/playback",
       { schema: { body: playbackBodySchema } },
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
-        const sourceItem = await SourceItemsDataGetForUser(
-          OTelRequestSpan(req),
-          req.params.itemId,
-          userSession.userId,
-        );
-        if (!sourceItem) {
-          return res.status(404).send({ error: "Item Not Found" });
-        }
-        await PodcastPlaybackDataSetForItem(
+        const applied = await PodcastPlaybackDataSetForItem(
           OTelRequestSpan(req),
           req.params.itemId,
           userSession.userId,
           req.body.positionSeconds,
           req.body.durationSeconds,
         );
+        if (!applied) {
+          return res.status(404).send({ error: "Item Not Found" });
+        }
         return res.status(200).send({});
       },
     );
@@ -282,9 +280,9 @@ export class ItemsRoutes {
       "/search",
       { schema: { body: searchBodySchema } },
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
 
         if (req.body.searchCriteria === "labelName" && !req.body.labelName) {
@@ -390,9 +388,9 @@ export class ItemsRoutes {
       "/status",
       { schema: { body: statusBodySchema } },
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
 
         await SourceItemsDataUpdateMultipleStatusForUser(
@@ -410,23 +408,34 @@ export class ItemsRoutes {
         url: string;
       };
     }
-    fastify.post<PostFetchUrlRequest>("/fetch-url", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
-      }
-      if (!req.body?.url || !String(req.body.url).trim()) {
-        return res.status(400).send({ error: "Invalid URL" });
-      }
-      try {
-        const extracted = await ItemReaderExtract(String(req.body.url));
-        return res.status(200).send(extracted);
-      } catch (err) {
-        if (err instanceof UrlSafetyError) {
-          return res.status(err.statusCode).send({ error: err.message });
+    fastify.post<PostFetchUrlRequest>(
+      "/fetch-url",
+      {
+        config: {
+          rateLimit: {
+            max: ITEMS_FETCH_URL_RATE_LIMIT,
+            timeWindow: "1 minute",
+          },
+        },
+      },
+      async (req, res) => {
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
-        return res.status(502).send({ error: "Failed to fetch URL" });
-      }
-    });
+        if (!req.body?.url || !String(req.body.url).trim()) {
+          return res.status(400).send({ error: "Invalid URL" });
+        }
+        try {
+          const extracted = await ItemReaderExtract(String(req.body.url));
+          return res.status(200).send(extracted);
+        } catch (err) {
+          if (err instanceof UrlSafetyError) {
+            return res.status(err.statusCode).send({ error: err.message });
+          }
+          return res.status(502).send({ error: "Failed to fetch URL" });
+        }
+      },
+    );
   }
 }

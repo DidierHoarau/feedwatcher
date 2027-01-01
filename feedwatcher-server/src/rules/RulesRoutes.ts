@@ -2,7 +2,7 @@ import { FastifyInstance, RequestGenericInterface } from "fastify";
 import { Rules } from "../model/Rules";
 import { RulesDataListForUser, RulesDataUpdate } from "./RulesData";
 import { SourcesDataListForUser } from "../sources/SourcesData";
-import { AuthGetUserSession } from "../users/Auth";
+import { RequireAuthenticatedUser } from "../users/AuthRoute";
 import { OTelRequestSpan } from "../OTelContext";
 
 // An invalid rules document used to be persisted and then crash the
@@ -48,9 +48,9 @@ export class RulesRoutes {
   public async getRoutes(fastify: FastifyInstance): Promise<void> {
     //
     fastify.get("/", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const rules = await RulesDataListForUser(
         OTelRequestSpan(req),
@@ -68,9 +68,9 @@ export class RulesRoutes {
       "/",
       { schema: { body: rulesBodySchema } },
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
         const rules = Rules.fromJson(req.body.rules);
         rules.userId = userSession.userId;

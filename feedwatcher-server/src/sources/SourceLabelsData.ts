@@ -9,59 +9,41 @@ import {
   DbUtilsQuerySQL,
 } from "@devopsplaybook.io/common-utils";
 import { OTelTracer } from "../OTelContext";
-import { LABEL_MAX_CHARS, LABELS_MAX_COUNT } from "../users/UserSettings";
+import { normalizeLabels } from "../utils-std-ts/Labels";
 
 export async function SourceLabelsDataListForUser(
   context: Span,
   userId: string,
 ): Promise<Source[]> {
   const span = OTelTracer().startSpan("SourceLabelsDataListForUser", context);
-  const sourceLabelsRaw = await DbUtilsQuerySQL(
-    span,
-    "SELECT sources_labels.name as labelName, " +
-      "  sources.name as sourceName, " +
-      "  sources.id as sourceId, " +
-      "  sources.info as sourceInfo " +
-      "FROM sources " +
-      "  LEFT JOIN sources_labels ON sources_labels.sourceId = sources.id " +
-      "WHERE sources.userId = ?",
-    [userId],
-  );
-  const sourcesLabels = [];
-  for (const sourceLabelRaw of sourceLabelsRaw) {
-    sourceLabelRaw.sourceInfo = JSON.parse(sourceLabelRaw.sourceInfo) || {};
-    sourcesLabels.push(sourceLabelRaw);
+  try {
+    const sourceLabelsRaw = await DbUtilsQuerySQL(
+      span,
+      "SELECT sources_labels.name as labelName, " +
+        "  sources.name as sourceName, " +
+        "  sources.id as sourceId, " +
+        "  sources.info as sourceInfo " +
+        "FROM sources " +
+        "  LEFT JOIN sources_labels ON sources_labels.sourceId = sources.id " +
+        "WHERE sources.userId = ?",
+      [userId],
+    );
+    const sourcesLabels = [];
+    for (const sourceLabelRaw of sourceLabelsRaw) {
+      sourceLabelRaw.sourceInfo = JSON.parse(sourceLabelRaw.sourceInfo) || {};
+      sourcesLabels.push(sourceLabelRaw);
+    }
+    return sourcesLabels;
+  } finally {
+    span.end();
   }
-  span.end();
-  return sourcesLabels;
 }
 
 // Trims, drops empty/whitespace-only and oversized labels, de-duplicates and
 // caps the count, mirroring the UserNotificationSettings label rules so source
 // labels and user-settings labels cannot drift.
 export function normalizeSourceLabels(labels: string[]): string[] {
-  const normalized: string[] = [];
-  if (!Array.isArray(labels)) {
-    return normalized;
-  }
-  for (const label of labels) {
-    if (typeof label !== "string") {
-      continue;
-    }
-    const trimmed = label.trim();
-    if (
-      trimmed.length === 0 ||
-      trimmed.length > LABEL_MAX_CHARS ||
-      normalized.includes(trimmed)
-    ) {
-      continue;
-    }
-    normalized.push(trimmed);
-    if (normalized.length >= LABELS_MAX_COUNT) {
-      break;
-    }
-  }
-  return normalized;
+  return normalizeLabels(labels);
 }
 
 export async function SourceLabelsDataSetSourceLabels(
@@ -73,44 +55,50 @@ export async function SourceLabelsDataSetSourceLabels(
     "SourceLabelsDataSetSourceLabels",
     context,
   );
-  const normalized = normalizeSourceLabels(labels);
-  if (DbUtilsGetType() === "postgres") {
-    // Unsupported backend (README: SQLite-only): best-effort sequential writes.
-    await DbUtilsExecSQL(
-      span,
-      "DELETE FROM sources_labels WHERE sourceId = ?",
-      [sourceId],
-    );
-    for (const label of normalized) {
-      // eslint-disable-next-line no-await-in-loop
+  try {
+    const normalized = normalizeSourceLabels(labels);
+    if (DbUtilsGetType() === "postgres") {
+      // Unsupported backend (README: SQLite-only): best-effort sequential writes.
       await DbUtilsExecSQL(
         span,
-        "INSERT INTO sources_labels (id,sourceId,name,info) VALUES (?,?,?,?)",
-        [uuidv4(), sourceId, label, JSON.stringify({})],
+        "DELETE FROM sources_labels WHERE sourceId = ?",
+        [sourceId],
       );
-    }
-  } else {
-    // Replace all labels in one synchronous better-sqlite3 transaction so a
-    // failure rolls the delete back (all-or-nothing) and concurrent updates
-    // cannot interleave a mixed label set.
-    const db = DbUtilsGetDatabase();
-    const deleteStmt = db.prepare(
-      "DELETE FROM sources_labels WHERE sourceId = ?",
-    );
-    const insertStmt = db.prepare(
-      "INSERT INTO sources_labels (id,sourceId,name,info) VALUES (?,?,?,?)",
-    );
-    const replaceLabels = db.transaction((sourceLabels: string[]) => {
-      deleteStmt.run(sourceId);
-      for (const label of sourceLabels) {
-        insertStmt.run(uuidv4(), sourceId, label, JSON.stringify({}));
+      for (const label of normalized) {
+        // eslint-disable-next-line no-await-in-loop
+        await DbUtilsExecSQL(
+          span,
+          "INSERT INTO sources_labels (id,sourceId,name,info) VALUES (?,?,?,?)",
+          [uuidv4(), sourceId, label, JSON.stringify({})],
+        );
       }
-    });
-    replaceLabels(normalized);
+    } else {
+      // Replace all labels in one synchronous better-sqlite3 transaction so a
+      // failure rolls the delete back (all-or-nothing) and concurrent updates
+      // cannot interleave a mixed label set.
+      const db = DbUtilsGetDatabase();
+      const deleteStmt = db.prepare(
+        "DELETE FROM sources_labels WHERE sourceId = ?",
+      );
+      const insertStmt = db.prepare(
+        "INSERT INTO sources_labels (id,sourceId,name,info) VALUES (?,?,?,?)",
+      );
+      const replaceLabels = db.transaction((sourceLabels: string[]) => {
+        deleteStmt.run(sourceId);
+        for (const label of sourceLabels) {
+          insertStmt.run(uuidv4(), sourceId, label, JSON.stringify({}));
+        }
+      });
+      replaceLabels(normalized);
+    }
+    const source = await SourcesDataGet(span, sourceId);
+    // The source may have been deleted concurrently: nothing to invalidate then.
+    if (source) {
+      SourcesDataInvalidateUserCache(span, source.userId);
+    }
+  } finally {
+    span.end();
   }
-  const source = await SourcesDataGet(span, sourceId);
-  SourcesDataInvalidateUserCache(span, source.userId);
-  span.end();
 }
 
 export async function SourceLabelsDataGetSourceLabels(
@@ -121,16 +109,19 @@ export async function SourceLabelsDataGetSourceLabels(
     "SourceLabelsDataGetSourceLabels",
     context,
   );
-  const labelsRaw = await DbUtilsQuerySQL(
-    span,
-    "SELECT * FROM sources_labels WHERE sourceId = ?",
-    [sourceId],
-  );
-  const labels = [];
-  for (const labelRaw of labelsRaw) {
-    labelRaw.info = JSON.parse(labelRaw.info) || {};
-    labels.push(labelRaw);
+  try {
+    const labelsRaw = await DbUtilsQuerySQL(
+      span,
+      "SELECT * FROM sources_labels WHERE sourceId = ?",
+      [sourceId],
+    );
+    const labels = [];
+    for (const labelRaw of labelsRaw) {
+      labelRaw.info = JSON.parse(labelRaw.info) || {};
+      labels.push(labelRaw);
+    }
+    return labels;
+  } finally {
+    span.end();
   }
-  span.end();
-  return labels;
 }

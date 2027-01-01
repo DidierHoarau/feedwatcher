@@ -157,4 +157,12 @@ describe("SourceLabelsDataSetSourceLabels (sqlite)", () => {
 
     expect(SourcesDataInvalidateUserCache).not.toHaveBeenCalled();
   });
+
+  test("does not throw when the source was deleted concurrently (L28)", async () => {
+    await expect(
+      SourceLabelsDataSetSourceLabels(span, "missing-source", ["news"]),
+    ).resolves.toBeUndefined();
+
+    expect(SourcesDataInvalidateUserCache).not.toHaveBeenCalled();
+  });
 });

@@ -104,8 +104,8 @@ export function newsletterRedactUrl(url: string): string {
   if (rawSegments.length !== 2 || rawSegments[0] !== "rss") {
     return url;
   }
-  const dotIndex = rawSegments[1].indexOf(".");
-  if (dotIndex <= 0) {
+  const dotIndex = rawSegments[1].lastIndexOf(".");
+  if (dotIndex <= 0 || dotIndex >= rawSegments[1].length - 1) {
     return url;
   }
   const redacted = [parsed.origin, "rss", rawSegments[1].slice(0, dotIndex)];
@@ -119,8 +119,8 @@ export function newsletterRedactText(text: string): string {
     return text;
   }
   return text.replace(/(\/rss\/)([^/\s?#]+)/gi, (match, prefix, segment) => {
-    const dotIndex = segment.indexOf(".");
-    if (dotIndex <= 0) {
+    const dotIndex = segment.lastIndexOf(".");
+    if (dotIndex <= 0 || dotIndex >= segment.length - 1) {
       return match;
     }
     return `${prefix}${segment.slice(0, dotIndex)}`;

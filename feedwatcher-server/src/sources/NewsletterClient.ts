@@ -7,6 +7,7 @@ const logger = OTelLogger().createModuleLogger("NewsletterClient");
 export const NEWSLETTER_PROVIDER = "feedwatcher-newsletter";
 
 const CACHE_TTL_MS = 30 * 1000;
+const FAILURE_TTL_MS = 30 * 1000;
 const REQUEST_TIMEOUT_MS = 5000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_FEEDS = 1000;
@@ -53,9 +54,20 @@ interface NewsletterCache {
 }
 
 let cache: NewsletterCache = null;
+let inFlight: { baseUrl: string; promise: Promise<NewsletterFeed[]> } | null =
+  null;
+let failureCache: {
+  baseUrl: string;
+  until: number;
+  code: NewsletterErrorCode;
+  statusCode: number;
+  message: string;
+} | null = null;
 
 export function NewsletterResetCacheForTests(): void {
   cache = null;
+  inFlight = null;
+  failureCache = null;
 }
 
 export function NewsletterBaseUrl(): string {
@@ -274,32 +286,10 @@ async function fetchNewsletter(
   });
 }
 
-export async function NewsletterGetFeeds(
-  options: { force?: boolean } = {},
+async function newsletterFetchFeeds(
+  baseUrl: string,
+  conditional: boolean,
 ): Promise<NewsletterFeed[]> {
-  const baseUrl = NewsletterBaseUrl();
-  if (baseUrl === "") {
-    throw new NewsletterError(
-      "newsletter_disabled",
-      503,
-      "The newsletter integration is not configured.",
-    );
-  }
-  if (cache && cache.baseUrl !== baseUrl) {
-    cache = null;
-  }
-  if (
-    cache &&
-    !options.force &&
-    Date.now() - cache.fetchedAt < CACHE_TTL_MS
-  ) {
-    return cache.feeds;
-  }
-
-  // Validators are endpoint-specific: a legacy `/rss/` ETag must not be sent
-  // to `/api/feeds` and vice versa.
-  const conditional = cache !== null && cache.source === "catalogue";
-
   let response: any;
   try {
     response = await fetchNewsletter(`${baseUrl}/api/feeds`, conditional);
@@ -355,6 +345,77 @@ export async function NewsletterGetFeeds(
     fetchedAt: Date.now(),
   };
   return feeds;
+}
+
+export async function NewsletterGetFeeds(
+  options: { force?: boolean } = {},
+): Promise<NewsletterFeed[]> {
+  const baseUrl = NewsletterBaseUrl();
+  if (baseUrl === "") {
+    throw new NewsletterError(
+      "newsletter_disabled",
+      503,
+      "The newsletter integration is not configured.",
+    );
+  }
+  if (inFlight && inFlight.baseUrl !== baseUrl) {
+    inFlight = null;
+  }
+  if (failureCache && failureCache.baseUrl !== baseUrl) {
+    failureCache = null;
+  }
+  if (cache && cache.baseUrl !== baseUrl) {
+    cache = null;
+  }
+  if (!options.force) {
+    if (failureCache && Date.now() < failureCache.until) {
+      throw new NewsletterError(
+        failureCache.code,
+        failureCache.statusCode,
+        failureCache.message,
+      );
+    }
+    if (cache && Date.now() - cache.fetchedAt < CACHE_TTL_MS) {
+      return cache.feeds;
+    }
+    if (inFlight) {
+      return inFlight.promise;
+    }
+  }
+
+  // Validators are endpoint-specific: a legacy `/rss/` ETag must not be sent
+  // to `/api/feeds` and vice versa.
+  const conditional = cache !== null && cache.source === "catalogue";
+  const promise = newsletterFetchFeeds(baseUrl, conditional)
+    .then((feeds) => {
+      failureCache = null;
+      return feeds;
+    })
+    .catch((err: any) => {
+      const newsletterError =
+        err instanceof NewsletterError
+          ? err
+          : new NewsletterError(
+              "newsletter_unreachable",
+              502,
+              "The newsletter service is unreachable.",
+            );
+      failureCache = {
+        baseUrl,
+        until: Date.now() + FAILURE_TTL_MS,
+        code: newsletterError.code,
+        statusCode: newsletterError.statusCode,
+        message: newsletterError.message,
+      };
+      throw newsletterError;
+    })
+    .finally(() => {
+      if (inFlight && inFlight.promise === promise) {
+        inFlight = null;
+      }
+    });
+  inFlight = { baseUrl, promise };
+  return promise;
 }
 
 async function newsletterFetchLegacy(

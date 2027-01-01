@@ -114,6 +114,27 @@ describe("ListsItemsRoutes", () => {
     expect(ListsItemsDataAdd).not.toHaveBeenCalled();
   });
 
+  test("rejects an empty body on PUT /items with 400 and writes nothing (M7)", async () => {
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/items",
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(ListsItemsDataAdd).not.toHaveBeenCalled();
+  });
+
+  test("rejects an empty itemId on PUT /items with 400 and writes nothing (M7)", async () => {
+    const response = await fastify.inject({
+      method: "PUT",
+      url: "/items",
+      payload: { itemId: "" },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(ListsItemsDataAdd).not.toHaveBeenCalled();
+  });
+
   test("bookmarks an item owned by the caller", async () => {
     const response = await fastify.inject({
       method: "PUT",

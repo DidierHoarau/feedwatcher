@@ -113,11 +113,50 @@ describe("RulesExecutionExecuteUserRules", () => {
     const sql = call[1] as string;
     const params = call[2] as any[];
     expect(sql).toContain(
-      "AND (sources_labels.name = ? OR sources_labels.name LIKE ?)",
+      "AND (sources_labels.name = ? OR sources_labels.name LIKE ? ESCAPE '\\')",
     );
     expect(params[0]).toBe("user-1");
     expect(params[1]).toBe("news");
     expect(params[2]).toBe("news/%");
+  });
+
+  test("escapes LIKE wildcards in a label rule hierarchy pattern", async () => {
+    await RulesExecutionExecuteUserRules({} as any, {
+      userId: "user-1",
+      info: [{ labelName: "100%", autoRead: [{ pattern: "*", ageDays: 7 }] }],
+    } as any);
+
+    const call = jest.mocked(DbUtilsExecSQL).mock.calls[0] as any[];
+    const sql = call[1] as string;
+    const params = call[2] as any[];
+    expect(sql).toContain("ESCAPE '\\'");
+    expect(params[1]).toBe("100%");
+    expect(params[2]).toBe("100\\%/%");
+  });
+
+  test("applies the title pattern to source-scoped rules (H1)", async () => {
+    await RulesExecutionExecuteUserRules({} as any, {
+      userId: "user-1",
+      info: [
+        {
+          sourceId: "source-1",
+          autoRead: [{ pattern: "News*", ageDays: 1 }],
+        },
+      ],
+    } as any);
+
+    expect(DbUtilsExecSQL).toHaveBeenCalledTimes(1);
+    const call = jest.mocked(DbUtilsExecSQL).mock.calls[0] as any[];
+    const sql = call[1] as string;
+    const params = call[2] as any[];
+    expect(sql).toContain("sources_items.title GLOB ?");
+    expect(params[0]).toBe("source-1");
+    expect(params[1]).toBe("user-1");
+    expect(params[2]).toEqual(expect.any(String));
+    expect(params[3]).toBe("News*");
+    expect(new Date(params[2]).getTime()).toBeLessThanOrEqual(
+      Date.now() - 24 * 3600 * 1000 + 1000,
+    );
   });
 
   test("sends titles and dates as bound parameters, never interpolated (H1)", async () => {

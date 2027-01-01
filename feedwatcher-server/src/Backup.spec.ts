@@ -48,6 +48,14 @@ describe("BackupCreate", () => {
     snapshot.close();
     expect(rows).toEqual([{ id: "source-1" }]);
     expect(fs.statSync(backup.file).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(path.join(dataDir, "backups")).mode & 0o777).toBe(
+      0o700
+    );
+    expect(
+      fs
+        .readdirSync(path.join(dataDir, "backups"))
+        .filter((name) => name.startsWith(".tmp-"))
+    ).toEqual([]);
   });
 
   test("keeps every snapshot when called twice", () => {
@@ -67,5 +75,19 @@ describe("BackupCreate", () => {
     const dataDir = createTempDataDir();
 
     expect(() => BackupCreate(dataDir)).toThrow(/Database not found/);
+  });
+
+  test("removes the temporary snapshot directory when the snapshot fails (L26)", () => {
+    const dataDir = createTempDataDir();
+    // A directory at the database path makes better-sqlite3 fail to open it.
+    fs.mkdirSync(path.join(dataDir, "database.db"));
+
+    expect(() => BackupCreate(dataDir)).toThrow();
+
+    const backupDir = path.join(dataDir, "backups");
+    expect(fs.statSync(backupDir).mode & 0o777).toBe(0o700);
+    expect(
+      fs.readdirSync(backupDir).filter((name) => name.startsWith(".tmp-"))
+    ).toEqual([]);
   });
 });

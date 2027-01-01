@@ -307,4 +307,80 @@ describe("NewsletterClient", () => {
     expect(caught.message).not.toContain(BASE_URL);
     expect(caught.message).not.toContain("newsletter.example");
   });
+
+  test("deduplicates concurrent fetches for the same base url (L28)", async () => {
+    let resolveGet: (value: any) => void;
+    jest
+      .mocked(axios.get)
+      .mockReturnValue(
+        new Promise((resolve) => {
+          resolveGet = resolve;
+        }) as any
+      );
+
+    const first = NewsletterGetFeeds();
+    const second = NewsletterGetFeeds();
+    resolveGet(catalogueResponse());
+
+    const [firstFeeds, secondFeeds] = await Promise.all([first, second]);
+    expect(secondFeeds).toEqual(firstFeeds);
+    expect(firstFeeds).toHaveLength(2);
+    expect(jest.mocked(axios.get)).toHaveBeenCalledTimes(1);
+  });
+
+  test("caches failures within the TTL and retries after expiry or force (L28)", async () => {
+    jest.mocked(axios.get).mockRejectedValue({ code: "ECONNABORTED" });
+
+    await expect(NewsletterGetFeeds()).rejects.toMatchObject({
+      code: "newsletter_timeout",
+    });
+    expect(jest.mocked(axios.get)).toHaveBeenCalledTimes(2);
+
+    await expect(NewsletterGetFeeds()).rejects.toMatchObject({
+      code: "newsletter_timeout",
+    });
+    expect(jest.mocked(axios.get)).toHaveBeenCalledTimes(2);
+
+    jest.mocked(axios.get).mockResolvedValue(catalogueResponse() as any);
+    const feeds = await NewsletterGetFeeds({ force: true });
+    expect(feeds).toHaveLength(2);
+    expect(jest.mocked(axios.get)).toHaveBeenCalledTimes(3);
+
+    // Success cleared the failure cache: a new failure starts a new attempt.
+    jest.mocked(axios.get).mockRejectedValue({ code: "ENOTFOUND" });
+    NewsletterResetCacheForTests();
+    await expect(NewsletterGetFeeds()).rejects.toMatchObject({
+      code: "newsletter_unreachable",
+    });
+    const callsAfterFailure = jest.mocked(axios.get).mock.calls.length;
+    const nowSpy = jest
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.now() + 31 * 1000);
+    try {
+      jest.mocked(axios.get).mockResolvedValue(catalogueResponse() as any);
+      const retried = await NewsletterGetFeeds();
+      expect(retried).toHaveLength(2);
+      expect(jest.mocked(axios.get).mock.calls.length).toBe(
+        callsAfterFailure + 1
+      );
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  test("caches auth failures without falling back (L28)", async () => {
+    jest
+      .mocked(axios.get)
+      .mockResolvedValue({ status: 401, headers: {}, data: "" } as any);
+
+    await expect(NewsletterGetFeeds()).rejects.toMatchObject({
+      code: "newsletter_auth_failed",
+      statusCode: 502,
+    });
+    await expect(NewsletterGetFeeds()).rejects.toMatchObject({
+      code: "newsletter_auth_failed",
+      statusCode: 502,
+    });
+    expect(jest.mocked(axios.get)).toHaveBeenCalledTimes(1);
+  });
 });

@@ -15,7 +15,8 @@ export function BackupCreate(dataDir: string): {
     throw new Error(`Database not found: ${sourceFile}`);
   }
   const backupDir = path.join(dataDir, "backups");
-  fs.mkdirSync(backupDir, { recursive: true });
+  fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(backupDir, 0o700);
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   let targetFile = path.join(backupDir, `feedwatcher-${stamp}.db`);
@@ -25,18 +26,27 @@ export function BackupCreate(dataDir: string): {
     suffix++;
   }
 
-  const db = new Database(sourceFile, {
-    readonly: true,
-    fileMustExist: true,
-    timeout: 5000,
-  });
+  // Build the snapshot inside a private temp directory so it is never
+  // readable under the default umask before the chmod to 0600.
+  const workDir = fs.mkdtempSync(path.join(backupDir, ".tmp-"));
   try {
-    db.prepare("VACUUM INTO ?").run(targetFile);
+    fs.chmodSync(workDir, 0o700);
+    const tmpTargetFile = path.join(workDir, "snapshot.db");
+    const db = new Database(sourceFile, {
+      readonly: true,
+      fileMustExist: true,
+      timeout: 5000,
+    });
+    try {
+      db.prepare("VACUUM INTO ?").run(tmpTargetFile);
+    } finally {
+      db.close();
+    }
+    fs.chmodSync(tmpTargetFile, 0o600);
+    fs.renameSync(tmpTargetFile, targetFile);
   } finally {
-    db.close();
+    fs.removeSync(workDir);
   }
-
-  fs.chmodSync(targetFile, 0o600);
   return { file: targetFile, sizeBytes: fs.statSync(targetFile).size };
 }
 

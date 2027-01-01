@@ -8,6 +8,7 @@ import {
   SummaryGenerate,
   SummaryGetCached,
   SummaryInit,
+  SUMMARY_MAX_CONTENT_CHARS,
   SUMMARY_MAX_PROMPT_ITEMS,
 } from "./Summary";
 import { DbUtilsQuerySQL } from "@devopsplaybook.io/common-utils";
@@ -59,6 +60,7 @@ jest.mock("fs-extra", () => {
   const actual = jest.requireActual("fs-extra");
   return {
     ...actual,
+    readJson: jest.fn(actual.readJson),
     writeJson: jest.fn(actual.writeJson),
     rename: jest.fn(actual.rename),
   };
@@ -186,13 +188,14 @@ test("writes atomically via a temp file and rename (M11)", async () => {
 
   await SummaryGenerate(config);
 
-  const tmpPath = `${finalPath}.tmp`;
-  expect(jest.mocked(fs.writeJson)).toHaveBeenCalledWith(
-    tmpPath,
-    expect.anything()
-  );
+  const tmpPath = jest.mocked(fs.writeJson).mock.calls[0][0] as string;
+  expect(tmpPath).toMatch(/summary\.json\.[^/]+\.tmp$/);
   expect(jest.mocked(fs.rename)).toHaveBeenCalledWith(tmpPath, finalPath);
   expect(fs.pathExistsSync(tmpPath)).toBe(false);
+  const leftoverTmp = fs
+    .readdirSync(dir)
+    .filter((name) => name.includes(".tmp"));
+  expect(leftoverTmp).toEqual([]);
   const saved = fs.readJsonSync(finalPath);
   expect(saved["user-1"].summary).toBe("## Summary");
   expect(saved["user-1"].status).toBe("ok");
@@ -410,4 +413,146 @@ describe("summary failure handling (M3)", () => {
     expect(cached.error).toBeNull();
     expect(cached.errorAt).toBeNull();
   });
+});
+
+test("uses a distinct temp file per generation (M11)", async () => {
+  const dir = newTempDir();
+  tempDirs.push(dir);
+  const config = newConfig(dir, "test-key");
+  jest.mocked(DbUtilsQuerySQL).mockResolvedValue([rawItem(1)]);
+  jest.mocked(UsersDataList).mockResolvedValue([{ id: "user-1" }] as any);
+  jest.mocked(axios.post).mockResolvedValue({
+    data: { choices: [{ message: { content: "## Summary" } }] },
+  } as any);
+  const finalPath = path.join(dir, "summary.json");
+  fs.writeJsonSync(finalPath, {});
+  await SummaryInit({} as any, config);
+
+  await SummaryGenerate(config);
+  await SummaryGenerate(config);
+
+  const tempNames = jest
+    .mocked(fs.writeJson)
+    .mock.calls.map((call) => String(call[0]));
+  expect(tempNames).toHaveLength(2);
+  expect(tempNames[0]).toMatch(/summary\.json\.[^/]+\.tmp$/);
+  expect(tempNames[1]).toMatch(/summary\.json\.[^/]+\.tmp$/);
+  expect(tempNames[0]).not.toBe(tempNames[1]);
+  expect(fs.readdirSync(dir).filter((name) => name.includes(".tmp"))).toEqual(
+    []
+  );
+});
+
+test("cleans up the temp file and preserves the previous summary on write failure (M11)", async () => {
+  const dir = newTempDir();
+  tempDirs.push(dir);
+  const config = newConfig(dir, "test-key");
+  jest.mocked(DbUtilsQuerySQL).mockResolvedValue([rawItem(1)]);
+  jest.mocked(UsersDataList).mockResolvedValue([{ id: "user-1" }] as any);
+  jest.mocked(axios.post).mockResolvedValue({
+    data: { choices: [{ message: { content: "## New Summary" } }] },
+  } as any);
+  const finalPath = path.join(dir, "summary.json");
+  fs.writeJsonSync(finalPath, {
+    "user-1": { itemCount: 1, summary: "## Previous", generatedAt: null },
+  });
+  await SummaryInit({} as any, config);
+  (fs.rename as unknown as jest.Mock).mockRejectedValueOnce(
+    new Error("rename failed")
+  );
+
+  await SummaryGenerate(config);
+
+  expect(fs.readJsonSync(finalPath)["user-1"].summary).toBe("## Previous");
+  expect(fs.readdirSync(dir).filter((name) => name.includes(".tmp"))).toEqual(
+    []
+  );
+});
+
+test("bounds the summary query and content size (M11)", async () => {
+  const dir = newTempDir();
+  tempDirs.push(dir);
+  const config = newConfig(dir, "test-key");
+  jest.mocked(DbUtilsQuerySQL).mockResolvedValue([rawItem(1)]);
+  jest.mocked(UsersDataList).mockResolvedValue([{ id: "user-1" }] as any);
+  jest.mocked(axios.post).mockResolvedValue({
+    data: { choices: [{ message: { content: "## Summary" } }] },
+  } as any);
+  fs.writeJsonSync(path.join(dir, "summary.json"), {});
+  await SummaryInit({} as any, config);
+
+  await SummaryGenerate(config);
+
+  const [sql, params] = [
+    String(jest.mocked(DbUtilsQuerySQL).mock.calls[0][1]),
+    jest.mocked(DbUtilsQuerySQL).mock.calls[0][2] as any[],
+  ];
+  expect(sql).toContain("substr(sources_items.content, 1, ?)");
+  expect(sql).toContain("LIMIT ?");
+  expect(sql).not.toContain("sources_items.*");
+  expect(params).toEqual([
+    SUMMARY_MAX_CONTENT_CHARS,
+    "user-1",
+    expect.any(String),
+    SUMMARY_MAX_PROMPT_ITEMS,
+  ]);
+});
+
+test("SummaryGetCached reuses the in-memory copy until the file changes (M11)", async () => {
+  const dir = newTempDir();
+  tempDirs.push(dir);
+  const config = newConfig(dir, "test-key");
+  const finalPath = path.join(dir, "summary.json");
+  fs.writeJsonSync(finalPath, {
+    "user-1": {
+      itemCount: 1,
+      summary: "## One",
+      generatedAt: "2026-10-01T12:00:00.000Z",
+    },
+  });
+  await SummaryInit({} as any, config);
+  const first = await SummaryGetCached("user-1");
+  const second = await SummaryGetCached("user-1");
+  expect(second).toEqual(first);
+  expect(jest.mocked(fs.readJson)).toHaveBeenCalledTimes(1);
+  expect(await SummaryGetCached("unknown-user")).toBeNull();
+  expect(jest.mocked(fs.readJson)).toHaveBeenCalledTimes(1);
+
+  fs.writeJsonSync(finalPath, {
+    "user-1": {
+      itemCount: 2,
+      summary: "## Two updated with more content",
+      generatedAt: "2026-10-02T12:00:00.000Z",
+    },
+  });
+  const future = new Date(Date.now() + 5000);
+  fs.utimesSync(finalPath, future, future);
+
+  const third = await SummaryGetCached("user-1");
+  expect(third.summary).toBe("## Two updated with more content");
+  expect(jest.mocked(fs.readJson)).toHaveBeenCalledTimes(2);
+});
+
+test("skips scheduling for an invalid cron expression (H5)", async () => {
+  const dir = newTempDir();
+  tempDirs.push(dir);
+  const config = newConfig(dir, "test-key");
+  fs.writeJsonSync(path.join(dir, "summary.json"), {});
+  config.SUMMARY_SCHEDULE_CRON = "not-a-cron";
+
+  await SummaryInit({} as any, config);
+
+  expect(schedule.scheduleJob).not.toHaveBeenCalled();
+});
+
+test("skips scheduling for an oversized cron expression (H5)", async () => {
+  const dir = newTempDir();
+  tempDirs.push(dir);
+  const config = newConfig(dir, "test-key");
+  fs.writeJsonSync(path.join(dir, "summary.json"), {});
+  config.SUMMARY_SCHEDULE_CRON = "* ".repeat(60) + "*";
+
+  await SummaryInit({} as any, config);
+
+  expect(schedule.scheduleJob).not.toHaveBeenCalled();
 });

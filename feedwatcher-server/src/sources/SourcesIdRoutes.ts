@@ -19,10 +19,9 @@ import {
   NewsletterProviderMeta,
   NewsletterResolveProviderForUrl,
 } from "./NewsletterProvider";
-import { AuthGetUserSession } from "../users/Auth";
+import { RequireAuthenticatedUser } from "../users/AuthRoute";
 import { OTelLogger, OTelRequestSpan, OTelTracer } from "../OTelContext";
-import { SourceGetHealth } from "../model/SourceHealth";
-import { ConfigGet } from "../Config";
+import { SourceHealthForInfo } from "./SourceHealth";
 import { LABEL_MAX_CHARS, LABELS_MAX_COUNT } from "../users/UserSettings";
 import { SourcesWithUserLock } from "./SourcesUserLock";
 
@@ -58,9 +57,9 @@ export class SourcesIdRoutes {
       };
     }
     fastify.get<GetSourceIdRequest>("/", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const source = await SourcesDataGet(
         OTelRequestSpan(req),
@@ -72,13 +71,8 @@ export class SourcesIdRoutes {
       if (userSession.userId !== source.userId) {
         return res.status(403).send({ error: "Access Denied" });
       }
-      const config = ConfigGet();
       const sourceJson = source.toJson();
-      sourceJson.health = SourceGetHealth(
-        source.info,
-        config.SOURCE_STALE_THRESHOLD,
-        config.SOURCE_ERROR_THRESHOLD,
-      );
+      sourceJson.health = SourceHealthForInfo(source.info);
       return res.status(200).send(sourceJson);
     });
 
@@ -88,9 +82,9 @@ export class SourcesIdRoutes {
       };
     }
     fastify.get<GetSourceIdLabelsRequest>("/labels", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const source = await SourcesDataGet(
         OTelRequestSpan(req),
@@ -133,9 +127,9 @@ export class SourcesIdRoutes {
         },
       },
       async (req, res) => {
-        const userSession = await AuthGetUserSession(req);
-        if (!userSession.isAuthenticated) {
-          return res.status(403).send({ error: "Access Denied" });
+        const userSession = await RequireAuthenticatedUser(req, res);
+        if (!userSession) {
+          return;
         }
         const source = await SourcesDataGet(
           OTelRequestSpan(req),
@@ -268,9 +262,9 @@ export class SourcesIdRoutes {
       };
     }
     fastify.delete<DeleteSourceIdRequest>("/", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const source = await SourcesDataGet(
         OTelRequestSpan(req),
@@ -292,9 +286,9 @@ export class SourcesIdRoutes {
       };
     }
     fastify.put<PutSourceIdFetchRequest>("/fetch", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(403).send({ error: "Access Denied" });
+      const userSession = await RequireAuthenticatedUser(req, res);
+      if (!userSession) {
+        return;
       }
       const source = await SourcesDataGet(
         OTelRequestSpan(req),
